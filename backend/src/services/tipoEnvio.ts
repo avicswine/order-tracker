@@ -19,6 +19,8 @@ const sem = (s: string) => s.toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, 
 export function classificarNota(tipoNota: 0 | 1, natureza: string | null | undefined): TipoEnvio | null {
   const n = sem(natureza ?? '')
   if (tipoNota === 0) {
+    // "Retorno de remessa para conserto" na entrada é o fabricante devolvendo, não o cliente
+    if (/RETORNO/.test(n)) return null
     if (/REMESSA .*CONSERTO/.test(n) || /DEVOLUCAO DE VENDA/.test(n)) return 'DEVOLUCAO'
     return null
   }

@@ -743,8 +743,10 @@ export async function runBlingSync(limite?: number, onlyCompany?: string, onProg
             continue
           }
 
-          // remessa para conserto que vai ao fabricante: fora do painel (não é envio ao cliente)
-          if (!tipoEnvio) {
+          // remessa para conserto que vai ao fabricante: fora do painel (não é envio ao cliente).
+          // Sem os nomes das naturezas (Bling recusou) não dá para saber o tipo: a nota espera a próxima rodada,
+          // em vez de entrar como venda e avisar quem não é cliente (ex.: fabricante)
+          if (!tipoEnvio || naturezas.size === 0) {
             ignorados++
             runningIgnorados++
             continue
@@ -971,7 +973,7 @@ const devolucaoAvaliadaEm = new Map<number, number>()
 
 /** devoluções desde esta data (pedido do José: as que ainda não voltaram desde o começo do ano) */
 const DEVOLUCOES_DESDE = '2026-01-01'
-const DEVOLUCOES_MAX_DIAS = 180
+const DEVOLUCOES_MAX_DIAS = 365
 /** situação da nota no Bling: 5 autorizada, 6 emitida DANFE, 7 registrada */
 const SITUACOES_EMITIDA = [5, 6, 7]
 
