@@ -207,7 +207,7 @@ export function nomeTransportadoraCliente(nome: string | null | undefined, servi
   if (!nome) return null
   // a própria Frenet (LITHIUM SOFTWARE) não é quem entrega: sem o serviço, melhor não dizer o nome
   if (/LITHIUM/i.test(nome)) return null
-  const limpo = nome.replace(/\b(LTDA|S\/?A|EIRELI|ME|EPP)\b\.?/gi, '').replace(/[\s.,-]+$/, '').replace(/\s{2,}/g, ' ').trim()
+  const limpo = nome.replace(/\bS\.\s?A\.?(?=\s|$)/gi, '').replace(/\b(LTDA|S\/?A|EIRELI|ME|EPP)\b\.?/gi, '').replace(/[\s.,-]+$/, '').replace(/\s{2,}/g, ' ').trim()
   return limpo || null
 }
 
@@ -435,6 +435,11 @@ export async function notifyOrderUpdate(order: {
   lastTrackingAt: Date | null
   /** nome para o cliente (nomeTransportadoraCliente) */
   transportadora?: string | null
+  /**
+   * o ENVIADO ainda é notícia: é o primeiro rastreio do pedido ou a nota tem até 3 dias. Sem isso (pedido antigo
+   * em trânsito, reenvio manual), o primeiro aviso de rastreio não sai — chegaria atrasado ao cliente.
+   */
+  envioRecente?: boolean
 }): Promise<void> {
   if (!order.lastTracking) return
 
@@ -448,9 +453,11 @@ export async function notifyOrderUpdate(order: {
     where: { orderId: order.id, success: true, NOT: { eventHash: hashEvent(order.id, 'FATURADO') } },
   })
   const isFirstEver = anyPrior === 0
+  // contando o FATURADO: quem já recebeu algum aviso continua recebendo o ENTREGUE (como antes)
+  const nenhumAviso = isFirstEver && (await prisma.orderNotification.count({ where: { orderId: order.id, success: true } })) === 0
 
   // Pedido já entregue na primeira detecção → não notifica
-  if (isFirstEver && isDeliveryEvent(order.lastTracking)) {
+  if (nenhumAviso && isDeliveryEvent(order.lastTracking)) {
     console.log(`[Notifier] ℹ️ ${order.orderNumber}: já entregue na primeira detecção — ignorado`)
     return
   }
@@ -464,6 +471,13 @@ export async function notifyOrderUpdate(order: {
 
   // Só notifica ENVIADO (primeiro evento) e ENTREGUE — intermediários são ignorados
   const delivered = isDeliveryEvent(order.lastTracking)
+  // ENVIADO de pedido antigo (em trânsito há dias, FATURADO antes da correção de 29/11/2026): registra sem avisar,
+  // e o pedido segue a regra normal (só saiu para entrega e entregue)
+  if (isFirstEver && !delivered && !order.envioRecente) {
+    await registrarSemAviso(order.id, order.lastTracking)
+    console.log(`[Notifier] ℹ️ ${order.orderNumber}: ENVIADO não enviado (pedido antigo — chegaria atrasado)`)
+    return
+  }
   if (!isFirstEver && !delivered) {
     console.log(`[Notifier] ℹ️ ${order.orderNumber}: evento intermediário — ignorado`)
     return

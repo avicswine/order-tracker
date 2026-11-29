@@ -13,6 +13,8 @@ const router = Router()
 type ProgressCallback = (data: { current: number; total: number; orderNumber: string; carrier: string; status: string | null }) => void
 
 const TRACKING_CONCURRENCY = 5
+/** nota com até estes dias ainda recebe o ENVIADO mesmo que não seja o primeiro rastreio */
+const DIAS_ENVIADO_RECENTE = 3
 
 // Constantes de atraso/recência vivem no notifier (usadas também pela rodada diária)
 
@@ -201,6 +203,8 @@ export async function runTrackingSync(onProgress?: ProgressCallback, systems?: T
           lastTracking: lastEvent,
           lastTrackingAt: new Date(),
           transportadora: nomeTransportadoraCliente(carrier.name, order.frenetServico),
+          // primeiro rastreio do pedido, ou nota de até 3 dias: o ENVIADO ainda é notícia
+          envioRecente: !order.lastTracking || (!!order.nfIssuedAt && Date.now() - new Date(order.nfIssuedAt).getTime() <= DIAS_ENVIADO_RECENTE * 86400000),
         }).catch(err => console.error(`[Notifier] Erro ao notificar ${order.orderNumber}:`, err))
       }
 
