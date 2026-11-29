@@ -937,6 +937,9 @@ type ContagemNatureza = { natureza: string; notas: number; emitidasPorNos: numbe
  * saída seguem como venda (como antes) e as de entrada não entram até a próxima rodada.
  */
 async function nomesDasNaturezas(companyKey: string): Promise<Map<number, string>> {
+  // a lista quase nunca muda: guarda por algumas horas em vez de pedir ao Bling a cada rodada
+  const guardada = naturezasGuardadas.get(companyKey)
+  if (guardada && Date.now() - guardada.em < NATUREZAS_VALIDADE_MS) return guardada.nomes
   const nomes = new Map<number, string>()
   try {
     for (let pagina = 1; ; pagina++) {
@@ -947,8 +950,18 @@ async function nomesDasNaturezas(companyKey: string): Promise<Map<number, string
   } catch (err) {
     console.error(`[Bling] ${companyKey}: nomes das naturezas indisponíveis —`, String(err))
   }
+  if (nomes.size > 0) naturezasGuardadas.set(companyKey, { em: Date.now(), nomes })
   return nomes
 }
+const NATUREZAS_VALIDADE_MS = 6 * 3600_000
+const naturezasGuardadas = new Map<string, { em: number; nomes: Map<number, string> }>()
+
+/**
+ * Devolução que não virou pedido (sem transportadora, Mercado Envios, bloqueada) só é olhada de novo depois de 24h:
+ * sem isso, cada rodada da sincronização pedia o detalhe dela ao Bling outra vez.
+ */
+const DEVOLUCAO_REAVALIAR_MS = 24 * 3600_000
+const devolucaoAvaliadaEm = new Map<number, number>()
 
 /** devoluções desde esta data (pedido do José: as que ainda não voltaram desde o começo do ano) */
 const DEVOLUCOES_DESDE = '2026-01-01'
@@ -983,9 +996,16 @@ async function importarDevolucoes(companyKey: string, naturezas: Map<number, str
       if (existentes.has(numeroPedido)) continue
       if (nf.situacao !== undefined && !SITUACOES_EMITIDA.includes(nf.situacao)) continue
 
+      const avaliadaEm = devolucaoAvaliadaEm.get(nf.id)
+      if (avaliadaEm && Date.now() - avaliadaEm < DEVOLUCAO_REAVALIAR_MS) continue
+
       await new Promise((r) => setTimeout(r, 200))
       const resolved = await resolveCarrier(companyKey, nf.id, String(nf.numero), true)
-      if (!resolved) continue   // sem transportadora (ou Mercado Envios): não há coleta a acompanhar
+      if (!resolved) {
+        // sem transportadora (ou Mercado Envios): não há coleta a acompanhar
+        devolucaoAvaliadaEm.set(nf.id, Date.now())
+        continue
+      }
 
       // CNPJ do emitente = posições 7 a 20 da chave de acesso
       const emitente = nf.chaveAcesso?.slice(6, 20) ?? ''
