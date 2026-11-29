@@ -31,14 +31,18 @@ export function classificarNota(tipoNota: 0 | 1, natureza: string | null | undef
 }
 
 /**
- * Que tipo de pendência de pós-venda uma nota (não venda) atende — usado para ligá-la sozinha à pendência do cliente:
- *   remessa para conserto (ida), retorno de conserto (volta) e remessa em garantia → DEFEITO
- *   devolução de venda                                                           → DEVOLUCAO
- *   bonificação e outras saídas (item que faltou)                                → ITEM_FALTANTE
+ * Que tipos de pendência de pós-venda uma nota (não venda) atende — usado para ligá-la sozinha à pendência do cliente:
+ *   remessa para conserto (ida) e retorno de conserto (volta) → DEFEITO ou ITEM_TROCADO (no item trocado o errado
+ *                                                               volta como "conserto" e o certo vai como "retorno" —
+ *                                                               José, 29/11/2026)
+ *   remessa em garantia                                       → DEFEITO
+ *   devolução de venda                                        → DEVOLUCAO
+ *   bonificação e outras saídas (item que faltou)             → ITEM_FALTANTE
  */
-export function tipoDePendenciaDaNota(tipoEnvio: TipoEnvio, natureza: string | null | undefined): PendenciaTipo | null {
+export function tiposDePendenciaDaNota(tipoEnvio: TipoEnvio, natureza: string | null | undefined): PendenciaTipo[] {
   const n = sem(natureza ?? '')
-  if (tipoEnvio === 'DEVOLUCAO') return /CONSERTO/.test(n) ? 'DEFEITO' : 'DEVOLUCAO'
-  if (tipoEnvio === 'ENVIO_CLIENTE') return /CONSERTO|GARANTIA/.test(n) ? 'DEFEITO' : 'ITEM_FALTANTE'
-  return null
+  if (/CONSERTO/.test(n) && tipoEnvio !== 'VENDA') return ['DEFEITO', 'ITEM_TROCADO']
+  if (tipoEnvio === 'DEVOLUCAO') return ['DEVOLUCAO']
+  if (tipoEnvio === 'ENVIO_CLIENTE') return /GARANTIA/.test(n) ? ['DEFEITO'] : ['ITEM_FALTANTE']
+  return []
 }

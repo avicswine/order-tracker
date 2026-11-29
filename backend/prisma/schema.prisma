@@ -386,6 +386,7 @@ enum PendenciaTipo {
   OCORRENCIA
   DEFEITO
   ITEM_FALTANTE
+  ITEM_TROCADO   // foi o item errado (ex.: motor monofásico no lugar do trifásico)
   DEVOLUCAO
   RECLAMACAO_ML
   OUTRO
