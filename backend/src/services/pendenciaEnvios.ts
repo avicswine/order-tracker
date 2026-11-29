@@ -17,6 +17,54 @@ function cnpjVariantes(cnpj: string): string[] {
   return [d, `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`]
 }
 
+/** pendência cuja NF o Bling não achou: só tenta de novo depois disso (não repete a consulta a cada rodada) */
+const REPETIR_BUSCA_NF_MS = 24 * 3600_000
+const buscaNfTentadaEm = new Map<string, number>()
+
+/**
+ * Pendência aberta sem o CPF/CNPJ do cliente (reclamação do ML, que a rotina de reclamações cria sem ele): completa com
+ * o da venda no painel, achada pelo pedido do ML ou pela NF; venda fora do painel (Mercado Envios), pela NF no Bling
+ * (`documentoNaNf`, uma consulta por pendência). Nenhuma chamada ao Mercado Livre.
+ * Roda no começo de cada sincronização do Bling, antes de as notas novas serem ligadas.
+ */
+export async function completarDocumentoDasPendencias(
+  documentoNaNf: (nf: string, senderCnpj: string) => Promise<string | null>,
+): Promise<number> {
+  const semDocumento = await prisma.pendencia.findMany({
+    where: { status: { not: 'RESOLVIDA' }, clienteDocumento: null, OR: [{ mlOrderId: { not: null } }, { nfNumber: { not: null } }] },
+    select: { id: true, mlOrderId: true, mlPackId: true, nfNumber: true, senderCnpj: true, orderId: true },
+  })
+  let completadas = 0
+  for (const p of semDocumento) {
+    const pedidosMl = [p.mlOrderId, p.mlPackId].filter((v): v is string => !!v)
+    const nf = p.nfNumber ? String(parseInt(p.nfNumber, 10)) : null
+    const venda = await prisma.order.findFirst({
+      where: {
+        tipoEnvio: 'VENDA',
+        recipientCnpj: { not: null },
+        OR: [
+          ...(pedidosMl.length ? [{ mlOrderId: { in: pedidosMl } }] : []),
+          ...(nf && p.senderCnpj ? [{ nfNumber: { in: [nf, nf.padStart(6, '0'), p.nfNumber!] }, senderCnpj: { in: cnpjVariantes(p.senderCnpj) } }] : []),
+        ],
+      },
+      select: { id: true, recipientCnpj: true },
+    })
+    let documento = venda ? digitos(venda.recipientCnpj) : ''
+    if (!documento && nf && p.senderCnpj && Date.now() - (buscaNfTentadaEm.get(p.id) ?? 0) > REPETIR_BUSCA_NF_MS) {
+      buscaNfTentadaEm.set(p.id, Date.now())
+      documento = digitos(await documentoNaNf(nf, p.senderCnpj))
+    }
+    if (!documento) continue
+    await prisma.pendencia.update({
+      where: { id: p.id },
+      data: { clienteDocumento: documento, ...(p.orderId || !venda ? {} : { orderId: venda.id }) },
+    })
+    completadas++
+  }
+  if (completadas > 0) console.log(`[Pendencias] ${completadas} pendência(s) completada(s) com o CPF/CNPJ do cliente`)
+  return completadas
+}
+
 /** nota nova de devolução/envio ao cliente: liga à pendência aberta mais antiga do mesmo cliente, empresa e tipo */
 export async function ligarNotaAPendencia(order: {
   id: string; orderNumber: string; tipoEnvio: TipoEnvio; naturezaOperacao: string | null
