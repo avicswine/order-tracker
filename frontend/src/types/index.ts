@@ -51,6 +51,12 @@ export interface Pendencia {
   mlClaimId: string | null
   mlOrderId: string | null
   mlDueDate: string | null
+  mlPackId?: string | null
+  clienteDocumento?: string | null
+  /** situação do caso em uma frase (Criada, Em análise — nome, NF emitida — NF x, …), calculada no servidor */
+  situacao?: string
+  /** notas emitidas para resolver o caso (remessa para conserto, retorno, bonificação…) */
+  envios?: PendenciaEnvio[]
   resolvedAt: string | null
   createdAt: string
   updatedAt: string
@@ -68,12 +74,26 @@ export interface Pendencia {
   notas: PendenciaNota[]
 }
 
+export interface PendenciaEnvio {
+  id: string
+  orderNumber: string
+  nfNumber: string | null
+  status: OrderStatus
+  tipoEnvio: 'VENDA' | 'DEVOLUCAO' | 'ENVIO_CLIENTE'
+  naturezaOperacao: string | null
+  nfIssuedAt: string | null
+  lastTracking: string | null
+  carrier: { name: string } | null
+}
+
 export interface PendenciaLookupOrder {
   id: string | null            // null quando veio direto do Bling (NF fora do painel)
   orderNumber: string
   nfNumber: string | null
   customerName: string
   senderCnpj: string | null
+  /** CPF/CNPJ do cliente: a pendência usa para ligar sozinha as notas emitidas depois */
+  recipientCnpj?: string | null
   status: OrderStatus | null
   lastTracking: string | null
   estimatedDelivery: string | null

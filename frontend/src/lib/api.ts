@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { Carrier, CarrierRanking, Order, OrderFilters, OrdersResponse, OrderSummary, OrderStatus, Pendencia, PendenciaLookupOrder, PendenciaNota, PendenciaStatus, PendenciaTipo } from '../types'
+import type { Carrier, CarrierRanking, Order, OrderFilters, OrdersResponse, OrderSummary, OrderStatus, Pendencia, PendenciaLookupOrder, PendenciaNota, PendenciaStatus, PendenciaTipo, PendenciaEnvio } from '../types'
 
 const TOKEN_KEY = 'order_tracker_token'
 
@@ -61,8 +61,12 @@ export const pendenciasApi = {
     api.get<Pendencia[]>('/pendencias', { params }).then((r) => r.data),
   lookupNf: (nf: string, company?: string) =>
     api.get<PendenciaLookupOrder[]>(`/pendencias/lookup-nf/${encodeURIComponent(nf)}`, { params: { company } }).then((r) => r.data),
-  create: (data: { customerName: string; tipo: PendenciaTipo; nfNumber?: string; orderId?: string; senderCnpj?: string; descricao?: string; responsavel?: string }) =>
+  create: (data: { customerName: string; tipo: PendenciaTipo; nfNumber?: string; orderId?: string; senderCnpj?: string; descricao?: string; responsavel?: string; clienteDocumento?: string }) =>
     api.post<Pendencia>('/pendencias', data).then((r) => r.data),
+  ligarNota: (id: string, nfNumber: string) =>
+    api.post<NotasDoCasoResposta>(`/pendencias/${id}/notas-ligadas`, { nfNumber }).then((r) => r.data),
+  desligarNota: (id: string, orderId: string) =>
+    api.delete<NotasDoCasoResposta>(`/pendencias/${id}/notas-ligadas/${orderId}`).then((r) => r.data),
   update: (id: string, data: { status?: PendenciaStatus; tipo?: PendenciaTipo; descricao?: string; responsavel?: string | null }) =>
     api.patch<Pendencia>(`/pendencias/${id}`, data).then((r) => r.data),
   bulk: (data: { ids: string[]; status?: PendenciaStatus; responsavel?: string; nota?: string }) =>
@@ -510,3 +514,6 @@ export const difalApi = {
       total: Number(r.headers['x-lote-total'] ?? 0),
     })),
 }
+
+/** notas ligadas e situação da pendência depois de ligar/desligar uma NF */
+export interface NotasDoCasoResposta { envios: PendenciaEnvio[]; situacao: string }

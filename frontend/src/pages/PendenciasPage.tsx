@@ -435,6 +435,7 @@ export function PendenciasPage() {
                       <span className={seloTom(STATUS_TOM_PENDENCIA[p.status])}>
                         {STATUS_LABEL[p.status]}
                       </span>
+                      {p.situacao && p.status !== 'RESOLVIDA' && <p className="mt-1 text-xs text-slate-500">{p.situacao}</p>}
                       <PrazoMl p={p} />
                     </td>
                     <td className="whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
@@ -886,6 +887,7 @@ function NovaPendenciaModal({ open, onClose }: { open: boolean; onClose: () => v
         nfNumber: pedido?.nfNumber ?? (nf.trim() || undefined),
         orderId: pedido?.id ?? undefined,
         senderCnpj: pedido?.senderCnpj ?? undefined,
+        clienteDocumento: pedido?.recipientCnpj ?? undefined,
         responsavel: responsavel || undefined,
         descricao: descricao.trim() || undefined,
       }),
@@ -1094,6 +1096,7 @@ function DetalheModal({ pendencia, canWrite, onClose, onStatus, onResponsavel }:
               {pendencia.descricao}
             </div>
           )}
+          <div className="sm:col-span-2"><NotasDoCaso pendencia={pendencia} canWrite={canWrite} /></div>
           {pendencia.mlClaimId && <div className="sm:col-span-2"><PrazoMl p={pendencia} /></div>}
           {pendencia.mlClaimId && (
             <div className="sm:col-span-2 flex items-center gap-2 text-xs text-slate-500">
@@ -1166,6 +1169,66 @@ function DetalheModal({ pendencia, canWrite, onClose, onStatus, onResponsavel }:
 
 
 // Caixa de resposta compartilhada: manda a mensagem DIRETO ao ML (reclamação ou pós-venda)
+/** notas emitidas para resolver o caso (ligadas sozinhas pelo CPF/CNPJ do cliente, ou à mão pelo número da NF) */
+function NotasDoCaso({ pendencia, canWrite }: { pendencia: Pendencia; canWrite: boolean }) {
+  const qc = useQueryClient()
+  const [nf, setNf] = useState('')
+  // o detalhe é uma cópia tirada no clique: as notas e a situação se atualizam com a resposta do servidor
+  const [envios, setEnvios] = useState(pendencia.envios ?? [])
+  const [situacao, setSituacao] = useState(pendencia.situacao)
+  const aplicar = (r: { envios: typeof envios; situacao: string }) => {
+    setEnvios(r.envios); setSituacao(r.situacao)
+    qc.invalidateQueries({ queryKey: ['pendencias'] })
+  }
+  const ligar = useMutation({
+    mutationFn: () => pendenciasApi.ligarNota(pendencia.id, nf.trim()),
+    onSuccess: (r) => { setNf(''); aplicar(r) },
+  })
+  const desligar = useMutation({
+    mutationFn: (orderId: string) => pendenciasApi.desligarNota(pendencia.id, orderId),
+    onSuccess: aplicar,
+  })
+  const erro = ((ligar.error ?? desligar.error) as { response?: { data?: { error?: string } } } | null)?.response?.data?.error
+
+  return (
+    <div className="rounded-lg border border-slate-200 p-3 text-sm">
+      <div className="flex items-center justify-between gap-2">
+        <b>Notas do caso</b>
+        {situacao && <span className="text-xs font-medium text-slate-600">{situacao}</span>}
+      </div>
+      {envios.length === 0 ? (
+        <p className="mt-1 text-xs text-slate-500">
+          Nenhuma nota ligada ainda. A remessa para conserto, o retorno ou a bonificação deste cliente entram aqui sozinhos
+          {pendencia.clienteDocumento ? '' : ' (esta pendência está sem CPF/CNPJ do cliente: ligue a NF à mão)'}.
+        </p>
+      ) : (
+        <ul className="mt-2 space-y-1">
+          {envios.map((o) => (
+            <li key={o.id} className="flex items-center gap-2 text-xs">
+              <span className="font-mono font-medium">NF {o.nfNumber}</span>
+              <span className="text-slate-500">{o.naturezaOperacao ?? ''}</span>
+              <span className="text-slate-500">· {o.carrier?.name ?? 'transportadora a definir'}</span>
+              <span className="flex-1 truncate text-slate-600" title={o.lastTracking ?? ''}>· {o.lastTracking ?? 'sem movimentação'}</span>
+              {canWrite && (
+                <button className="text-slate-400 hover:text-red-600" title="Desligar esta nota do caso" onClick={() => desligar.mutate(o.id)}>✕</button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {canWrite && (
+        <div className="mt-2 flex items-center gap-2">
+          <input className="input input-sm w-32" placeholder="Nº da NF" value={nf} onChange={(e) => setNf(e.target.value)} />
+          <button className="btn-secondary btn-sm" disabled={!nf.trim() || ligar.isPending} onClick={() => ligar.mutate()}>
+            Ligar NF
+          </button>
+          {erro && <span className="text-xs text-red-600">{erro}</span>}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function CaixaResposta({ onEnviar }: { onEnviar: (texto: string) => Promise<unknown> }) {
   const [texto, setTexto] = useState('')
   const [enviando, setEnviando] = useState(false)
