@@ -1,6 +1,18 @@
 import { format, parseISO } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
-import type { Order, OrderStatus, TrackingSystem } from '../types'
+import type { Order, OrderStatus, PendenciaTipo, TrackingSystem } from '../types'
+
+/** nome de cada tipo de pendência (tela Pendências e menu ⋮ dos Pedidos) */
+export const PENDENCIA_TIPO_LABEL: Record<PendenciaTipo, string> = {
+  ATRASO: 'Atraso',
+  OCORRENCIA: 'Ocorrência',
+  DEFEITO: 'Defeito',
+  ITEM_FALTANTE: 'Item faltante',
+  ITEM_TROCADO: 'Item trocado',
+  DEVOLUCAO: 'Devolução',
+  RECLAMACAO_ML: 'Reclamação ML',
+  OUTRO: 'Outro',
+}
 
 export function getTrackingUrl(order: Order): string | null {
   const system = order.carrier?.trackingSystem

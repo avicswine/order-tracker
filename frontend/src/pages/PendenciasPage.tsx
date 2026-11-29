@@ -5,7 +5,7 @@ import { Modal } from '../components/ui/Modal'
 import { Spinner } from '../components/ui/Spinner'
 import { useAuth } from '../contexts/AuthContext'
 import type { Pendencia, PendenciaStatus, PendenciaTipo, PendenciaLookupOrder } from '../types'
-import { formatDate, formatDateTime } from '../lib/utils'
+import { formatDate, formatDateTime, PENDENCIA_TIPO_LABEL } from '../lib/utils'
 import { TOM, seloTom, type Tom } from '../lib/estilo'
 
 const EMPRESA_LABEL: Record<string, string> = {
@@ -14,16 +14,6 @@ const EMPRESA_LABEL: Record<string, string> = {
   '56633474000125': 'EQUI',
 }
 
-const TIPO_LABEL: Record<PendenciaTipo, string> = {
-  ATRASO: 'Atraso',
-  OCORRENCIA: 'Ocorrência',
-  DEFEITO: 'Defeito',
-  ITEM_FALTANTE: 'Item faltante',
-  ITEM_TROCADO: 'Item trocado',
-  DEVOLUCAO: 'Devolução',
-  RECLAMACAO_ML: 'Reclamação ML',
-  OUTRO: 'Outro',
-}
 
 const TIPO_TOM: Record<PendenciaTipo, Tom> = {
   ATRASO: 'laranja',
@@ -303,7 +293,7 @@ export function PendenciasPage() {
         <div className="flex flex-wrap items-center gap-2 pb-2">
           <select className="input !w-auto text-sm" value={tipoFiltro} onChange={(e) => setTipoFiltro(e.target.value)}>
             <option value="">Todos os tipos</option>
-            {Object.entries(TIPO_LABEL).map(([k, v]) => (
+            {Object.entries(PENDENCIA_TIPO_LABEL).map(([k, v]) => (
               <option key={k} value={k}>{v}</option>
             ))}
           </select>
@@ -429,7 +419,7 @@ export function PendenciasPage() {
                     <td className="text-slate-700 max-w-[150px] truncate" title={p.customerName}>{p.customerName}</td>
                     <td>
                       <span className={seloTom(TIPO_TOM[p.tipo])}>
-                        {TIPO_LABEL[p.tipo]}
+                        {PENDENCIA_TIPO_LABEL[p.tipo]}
                       </span>
                     </td>
                     <td className="text-slate-500 whitespace-nowrap" title={ORIGEM_LABEL[p.origem]}>{ORIGEM_ABREV[p.origem] ?? p.origem}</td>
@@ -965,7 +955,7 @@ function NovaPendenciaModal({ open, onClose }: { open: boolean; onClose: () => v
           <div>
             <label className="label">Tipo *</label>
             <select className="input" value={tipo} onChange={(e) => setTipo(e.target.value as PendenciaTipo)}>
-              {Object.entries(TIPO_LABEL).filter(([k]) => k !== 'RECLAMACAO_ML').map(([k, v]) => (
+              {Object.entries(PENDENCIA_TIPO_LABEL).filter(([k]) => k !== 'RECLAMACAO_ML').map(([k, v]) => (
                 <option key={k} value={k}>{v}</option>
               ))}
             </select>
@@ -1030,7 +1020,7 @@ function DetalheModal({ pendencia, canWrite, onClose, onStatus, onResponsavel }:
   })
 
   return (
-    <Modal open onClose={onClose} title={`${TIPO_LABEL[pendencia.tipo]} — ${pendencia.nfNumber ? `NF ${pendencia.nfNumber}` : pendencia.customerName}`}>
+    <Modal open onClose={onClose} title={`${PENDENCIA_TIPO_LABEL[pendencia.tipo]} — ${pendencia.nfNumber ? `NF ${pendencia.nfNumber}` : pendencia.customerName}`}>
       <div className="space-y-4">
         <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
           <div><span className="text-slate-500">Cliente:</span> <span className="font-medium">{pendencia.customerName}</span></div>

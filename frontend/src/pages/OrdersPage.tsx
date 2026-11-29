@@ -7,6 +7,7 @@ import { OrderTable } from '../components/orders/OrderTable'
 import { OrderDetailModal } from '../components/orders/OrderDetailModal'
 import { OrderFormModal } from '../components/orders/OrderFormModal'
 import { BlingSync } from '../components/orders/BlingSync'
+import { AbrirPendenciaModal } from '../components/orders/AbrirPendenciaModal'
 import { useAuth } from '../contexts/AuthContext'
 import type { Order, OrderFilters } from '../types'
 
@@ -20,6 +21,7 @@ export function OrdersPage() {
   })
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
   const [showForm, setShowForm] = useState(false)
+  const [pendenciaDoPedido, setPendenciaDoPedido] = useState<Order | null>(null)
 
   const { data, isLoading } = useQuery({
     queryKey: ['orders', filters],
@@ -65,6 +67,7 @@ export function OrdersPage() {
           sortBy={filters.sortBy}
           sortOrder={filters.sortOrder}
           onSortChange={(sortBy, sortOrder) => setFilters((f) => ({ ...f, sortBy, sortOrder, page: 1 }))}
+          onAbrirPendencia={isAdmin ? setPendenciaDoPedido : undefined}
         />
       </div>
 
@@ -77,6 +80,9 @@ export function OrdersPage() {
         open={showForm}
         onClose={() => setShowForm(false)}
       />
+      {pendenciaDoPedido && (
+        <AbrirPendenciaModal order={pendenciaDoPedido} onClose={() => setPendenciaDoPedido(null)} />
+      )}
     </div>
   )
 }
