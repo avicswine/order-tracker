@@ -1,6 +1,6 @@
 # STATUS — Order Tracker
 
-Última atualização: 2026-11-24 (DIFAL: ML volta a pagar envio pelo ML, arquivo de pagamento Sicredi, usuário Financeiro; nota nas vendas ML "combinar entrega"; link do rastreio na mensagem do ML — PRs #35 a #43, em produção)
+Última atualização: 2026-11-29 (rastreio Frenet, aviso de ENVIADO, domínios rastreio.* por empresa, painel de Devoluções / Envios ao cliente, pendências ligadas às notas + botão no cmvsync — PRs #45 a #53 e cmvsync #6, em produção)
 
 ## Regra de trabalho (definida por José em 2026-11-07)
 
@@ -9,6 +9,48 @@
 que é inferência, nunca apresentar como fato. O motivo: na sessão de 07/11 três
 afirmações minhas sobre políticas do ML caíram quando a fonte foi cobrada, gerando
 retrabalho e custo.
+
+## Sessão 25–29/11/2026 (PRs #45 a #53 + cmvsync #6, tudo em produção)
+
+- **#45 GNRE MT:** receita 100102 exige `detalhamentoReceita` 000055 (sem IE); gravado na alíquota do MT (backup em
+  `backend/backups/difal-aliquota-MT-antes-detalhamento-*.json`).
+- **#46/#47 Rastreio da Frenet (J&T e Correios):** `services/frenet.ts` + `services/frenetVinculo.ts`. A lista de
+  envios da Frenet (token por conta `FRENET_TOKEN_<EMP>` + um `FRENET_PARTNER_TOKEN`) dá o pedido de venda do Bling →
+  NF → código de rastreio; NF fora do painel é importada com a transportadora da Frenet. Nota antiga não avisa
+  (`silenciarProximoAviso`). Envio **sem pedido de venda** (garantia, bonificação, remessa) ainda não liga — ver
+  pendências.
+- **#48 Aviso de ENVIADO voltou:** o FATURADO contava como primeiro aviso e o ENVIADO nunca saía (145 de 261 pedidos
+  em 30 dias). Agora sai no primeiro rastreio ou com nota de até 3 dias, com a transportadora
+  (`nomeTransportadoraCliente`).
+- **#49 Domínios do Portal do Cliente:** `rastreio.avicswine.com.br` (AVIC e EQUI) e `rastreio.agrogranja.com.br`
+  (AGRO). Links dos avisos vêm de `PORTAL_URL_AVIC` / `PORTAL_URL_AGRO` no Railway (ligadas 29/11, 16:28), regra em
+  `backend/src/services/portal.ts`; sem elas volta o endereço do Railway. Nos `rastreio.*` só o portal responde, o
+  resto redireciona para `/portal/`. O painel continua em `order-tracker-production-4189.up.railway.app` (plano Hobby:
+  2 domínios próprios). O da AVIC travou sem certificado; destravou removendo e recriando o domínio (CNAME novo
+  `cgswu0of.up.railway.app`).
+- **#50 Consulta de naturezas** (só leitura): `GET /api/bling/debug/naturezas?desde=AAAA-MM-DD`. O `GET /nfe` do
+  Bling sem `tipo` devolve **só saída** (spec oficial `developer.bling.com.br/build/assets/openapi-*.json`).
+- **#51/#52 Cards Devoluções / Conserto e Envios ao cliente** (decisões do José, 29/11):
+  - Classificação pela natureza da operação, um lugar só: `backend/src/services/tipoEnvio.ts`.
+    Entrada: remessa para conserto e devolução de venda → DEVOLUCAO. Saída: bonificação, outras saídas, remessa em
+    garantia, retorno de conserto → ENVIO_CLIENTE; remessa para conserto (vai ao fabricante) fica fora.
+  - Notas de entrada importadas desde 01/01/2026 como `AVIC-DEV-<id da nota no Bling>` (a nota do cliente CNPJ segue a
+    numeração dele). Devolução de venda só com transportadora que não é o ML; remessa para conserto entra mesmo sem
+    transportadora ("A definir", ex.: etiqueta reversa dos Correios, NF 13238).
+  - Devolução não avisa cliente nem transportadora, não cria pendência, não aparece no portal e fica fora das rotinas
+    do ML. Nota do cliente é rastreada pelo CNPJ dele (`orders.cnpjRastreio`). "Parada" = sem coleta há 5+ dias.
+  - Na primeira carga: 56 devoluções e 17 envios ao cliente. Backup antes da migração:
+    `backend/backups/orders-antes-tipo-envio-202611291706.json`.
+- **#53 Pendência ligada às notas do caso:** a pendência guarda o CPF/CNPJ do cliente (`pendencias.clienteDocumento`);
+  nota nova de conserto/retorno/garantia (Defeito), bonificação/outras saídas (Item faltante) ou devolução de venda
+  (Devolução) do mesmo cliente e empresa se liga sozinha (`orders.pendenciaId`, `services/pendenciaEnvios.ts`).
+  Situação: Criada → Em análise — nome → NF emitida → Coletado / em trânsito → Recebido/Entregue → Resolvida. **Só
+  fecha quando alguém marca Resolvida** (decisão do José). Tela Pendências: "Notas do caso" com ligar/desligar NF à
+  mão. Pendências anteriores a 29/11 não têm o documento: ligar à mão. Backup:
+  `backend/backups/pendencias-antes-notas-ligadas-202611291912.json`.
+- **cmvsync #6 — botão "Abrir pendência"** na tela Mensagens (AVIC e AGRO): manda a venda do ML ao
+  `/api/pendencias-externo` (mesma chave `DIFAL_CHAVE_CMVSYNC`) e mostra a situação na conversa. Venda de balcão:
+  pendência pela tela Pendências do painel (busca a NF no painel ou no Bling).
 
 ## Sessão 23–24/11/2026 (PRs #35 a #43, tudo em produção)
 
@@ -131,13 +173,13 @@ Fechamento ML com todos os meses, histórico da AGRO). cmvsync: PR #3 (DIFAL pag
    com inscrição estadual no destino (Convênio ICMS 236/21, cláusula sexta); cálculo "por dentro" (LC 87/96, art. 13,
    § 1º, I) no DIFAL com redução; categoria de "produto" do MA.
 4. Ligar a rotina diária (variáveis no Railway) quando o José passar o número do WhatsApp.
-5. cmvsync no PC: a pasta está na branch `fix-historico-cliente-perguntas` (outra tarefa); o DIFAL nas Vendas aparece
-   quando ela voltar para a `main`.
+5. cmvsync no PC: a pasta está na branch `fix-full-atacado` (outra sessão, com mudanças sem commit); o DIFAL nas
+   Vendas e o botão "Abrir pendência" aparecem quando ela voltar para a `main` (git pull + reiniciar).
 6. Venda de balcão no cmvsync (sem número de pedido na loja): ligar ao DIFAL numa segunda etapa.
 7. Certificados A1: **AVIC vence 15/01/2027**, AGRO 09/06/2027.
 8. Lote GNRE: a tela mostra "gerado em" no horário UTC (um dia a mais à noite) — só exibição.
 
-## Rastreio da Frenet (J&T e Correios) — EM ANDAMENTO (24/11/2026)
+## Rastreio da Frenet (J&T e Correios) — EM PRODUÇÃO desde 26/11/2026 (PRs #46/#47; texto abaixo é o histórico)
 
 - A conta Frenet (`FRENET_TOKEN` no `.env` do PC; Chave/Senha/Token em Chaves de acesso do painel) **rastreia pelo
   código**: `POST api.frenet.com.br/tracking/trackinginfo` com `ShippingServiceCode` (J&T Standard = `JTE_INT`,
@@ -154,8 +196,11 @@ Fechamento ML com todos os meses, histórico da AGRO). cmvsync: PR #3 (DIFAL pag
 
 - **Rastreio com erro na rodada de 24/11:** TRD Dalfan/Senior (15 NFs, 403/timeout do portal), Atual Cargas Cajamar
   (2 NFs, CNPJ sem login configurado), Braspress (5, site não respondeu).
-- **Endereços `rastreio.avicswine` / `rastreio.agrogranja`** para o link do portal: falta saber se a Agrogranja tem
-  domínio e acesso ao DNS.
+- **Frenet sem pedido de venda** (garantia, bonificação, remessa): o envio não liga à NF. Sugerir NF + 1 clique, ou
+  automático se a Frenet devolver a NF na API (José perguntou ao suporte).
+- **Conferir as importações do PR #47 em produção** (formato do número da NF e contato): quantas das 16 ligaram.
+- **Pendências do pós-venda — próximos passos possíveis:** fechar sozinha, leitura da conversa por IA, cmvsync da
+  EQUI; ranking de transportadoras ainda conta devoluções e envios ao cliente junto com vendas.
 
 ### Regras aprendidas na planilha fiscal do ML (16–17/11/2026)
 
