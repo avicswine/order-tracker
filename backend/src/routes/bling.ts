@@ -407,7 +407,8 @@ export async function blingGet(companyKey: string, path: string, retries = 5): P
 }
 
 interface ResolveCarrierResult {
-  carrierId: string
+  /** null só na remessa para conserto sem transportadora na nota (aparece como "A definir") */
+  carrierId: string | null
   linkDanfe: string | null
   nfKey: string | null
   // Preenchidos quando a NF é de venda por marketplace. Servem para o pedido já NASCER
@@ -1008,9 +1009,14 @@ async function importarDevolucoes(companyKey: string, naturezas: Map<number, str
       if (avaliadaEm && Date.now() - avaliadaEm < DEVOLUCAO_REAVALIAR_MS) continue
 
       await new Promise((r) => setTimeout(r, 200))
-      const resolved = await resolveCarrier(companyKey, nf.id, String(nf.numero), true)
+      let resolved = await resolveCarrier(companyKey, nf.id, String(nf.numero), true)
+      // remessa para conserto é sempre produto voltando, mesmo sem transportadora na nota (ex.: etiqueta reversa dos
+      // Correios — NF 13238, José 29/11/2026): entra com transportadora "A definir". Devolução de venda sem
+      // transportadora continua fora: é a automática do Mercado Livre, sem coleta
+      if (!resolved && /CONSERTO/i.test(naturezaOperacao ?? '')) {
+        resolved = { carrierId: null, linkDanfe: null, nfKey: nf.chaveAcesso ?? null, mlOrderId: null, mlCompany: null }
+      }
       if (!resolved) {
-        // sem transportadora (ou Mercado Envios): não há coleta a acompanhar
         devolucaoAvaliadaEm.set(nf.id, Date.now())
         continue
       }
