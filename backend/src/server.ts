@@ -16,6 +16,7 @@ import notificationsRouter from './routes/notifications'
 import pendenciasRouter from './routes/pendencias'
 import difalRouter from './routes/difal'
 import difalExternoRouter from './routes/difalExterno'
+import pendenciasExternoRouter from './routes/pendenciasExterno'
 import mlRouter, { mlPublicRouter } from './routes/ml'
 import { syncMlClaims, mlAtualizarPendentes, mlVarrerMensagens, mlRecuperarNotificacoesPerdidas, mlReconciliarClaims } from './services/mercadolivre'
 import { reconciliarPendenciasEntregues } from './services/pendencias'
@@ -84,6 +85,7 @@ app.use('/api/whatsapp', requireAuth, whatsappRouter)
 app.use('/api/notifications', requireAuth, notificationsRouter)
 app.use('/api/pendencias', requireAuth, pendenciasRouter)
 app.use('/api/difal-externo', difalExternoRouter) // leitura do DIFAL pago para o cmvsync (chave própria)
+app.use('/api/pendencias-externo', pendenciasExternoRouter) // pendências abertas pelo cmvsync (mesma chave)
 app.use('/api/difal', requireAuth, difalRouter)
 app.use('/api/ml', mlPublicRouter) // callback OAuth do ML (público — o navegador chega sem JWT)
 app.use('/api/ml', requireAuth, mlRouter)

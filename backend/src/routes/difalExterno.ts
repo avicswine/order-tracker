@@ -12,7 +12,8 @@ const router = Router()
 /** chave curta poderia ser adivinhada: abaixo disso a rota fica desligada */
 const TAMANHO_MINIMO_CHAVE = 32
 
-function chaveConfere(recebida: string | undefined): boolean {
+/** confere a chave do cmvsync (a mesma do DIFAL pago e das pendências abertas por lá) */
+export function chaveConfere(recebida: string | undefined): boolean {
   const esperada = process.env.DIFAL_CHAVE_CMVSYNC
   if (!esperada || esperada.length < TAMANHO_MINIMO_CHAVE || !recebida) return false
   const a = Buffer.from(recebida)
