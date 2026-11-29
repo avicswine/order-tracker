@@ -891,11 +891,17 @@ router.get('/debug/naturezas', async (req: Request, res: Response) => {
 type ContagemNatureza = { natureza: string; notas: number; emitidasPorNos: number; deTerceiros: number; semChave: number; exemplos: string[] }
 
 async function contarNaturezas(companyKey: string, desde: string) {
+  // os nomes das naturezas são só um rótulo: se o Bling recusar (ex.: app sem permissão), as contagens saem com o id
   const nomes = new Map<number, string>()
-  for (let pagina = 1; ; pagina++) {
-    const r = (await blingGet(companyKey, `/naturezas-operacoes?pagina=${pagina}&limite=100`)) as { data?: { id: number; descricao: string }[] }
-    for (const n of r.data ?? []) nomes.set(n.id, n.descricao)
-    if ((r.data ?? []).length < 100) break
+  let erroNomes: string | null = null
+  try {
+    for (let pagina = 1; ; pagina++) {
+      const r = (await blingGet(companyKey, `/naturezas-operacoes?pagina=${pagina}&limite=100`)) as { data?: { id: number; descricao: string }[] }
+      for (const n of r.data ?? []) nomes.set(n.id, n.descricao)
+      if ((r.data ?? []).length < 100) break
+    }
+  } catch (err) {
+    erroNomes = `nomes das naturezas indisponíveis: ${String(err)}`
   }
   // CNPJ do emitente fica nas posições 7 a 20 da chave de acesso: diz se a nota é nossa ou do cliente/fornecedor
   const cnpjProprio = COMPANIES[companyKey].cnpj.replace(/\D/g, '')
@@ -922,7 +928,7 @@ async function contarNaturezas(companyKey: string, desde: string) {
     }
     porTipo[rotulo] = [...grupos.values()].sort((a, b) => b.notas - a.notas)
   }
-  return porTipo
+  return erroNomes ? { ...porTipo, aviso: erroNomes } : porTipo
 }
 
 // GET /api/bling/debug - testa a API do Bling e retorna resposta bruta
