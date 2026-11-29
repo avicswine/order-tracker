@@ -10,7 +10,7 @@
  * para os envios ainda não ligados, e a lista de pedidos de venda é lida uma vez por empresa e rodada.
  */
 import { prisma } from '../lib/prisma'
-import { blingGet } from '../routes/bling'
+import { blingGet, importarNfPelaFrenet } from '../routes/bling'
 import { EMPRESAS_FRENET, listarEnviosComCodigo, tokenDaConta, type EmpresaFrenet } from './frenet'
 
 /** empresa → chave da conta no Bling (COMPANIES em routes/bling.ts) */
@@ -50,15 +50,27 @@ async function idsDosPedidos(chaveBling: string, procurados: Set<string>): Promi
   return ids
 }
 
-/** Número da NF do pedido de venda (null se o pedido ainda não tem nota ou não é o pedido procurado). */
-async function nfDoPedido(chaveBling: string, idPedido: number, numeroEsperado: string): Promise<string | null> {
+/** NF do pedido de venda: número e id no Bling (null se o pedido ainda não tem nota ou não é o pedido procurado). */
+async function nfDoPedido(chaveBling: string, idPedido: number, numeroEsperado: string): Promise<{ numero: string; id: number } | null> {
   const det = (await blingGet(chaveBling, `/pedidos/vendas/${idPedido}`)) as { data?: { numero?: number | string; notaFiscal?: { id?: number } } }
   // confere que é mesmo o pedido do envio antes de ligar (protege contra pedido trocado)
   if (String(det?.data?.numero ?? '') !== numeroEsperado) return null
   const idNf = det?.data?.notaFiscal?.id
   if (!idNf) return null
   const nfe = (await blingGet(chaveBling, `/nfe/${idNf}`)) as { data?: { numero?: number | string } }
-  return nfe?.data?.numero != null ? String(nfe.data.numero) : null
+  return nfe?.data?.numero != null ? { numero: String(nfe.data.numero), id: idNf } : null
+}
+
+/**
+ * Transportadora do pedido importado pela Frenet: uma das marcadas FRENET, conforme o serviço do envio
+ * (J&T para JTE_*; a Frenet/Correios — LITHIUM SOFTWARE — para os códigos dos Correios). null se nenhuma está marcada.
+ */
+async function transportadoraFrenet(servico: string): Promise<string | null> {
+  const marcadas = await prisma.carrier.findMany({ where: { trackingSystem: 'FRENET' }, select: { id: true, name: true } })
+  const preferida = servico.startsWith('JTE')
+    ? marcadas.find((c) => /J\s*&\s*T/i.test(c.name))
+    : marcadas.find((c) => /LITHIUM|CORREIO/i.test(c.name))
+  return (preferida ?? marcadas[0])?.id ?? null
 }
 
 export async function vincularEnviosFrenet(): Promise<void> {
@@ -83,21 +95,35 @@ export async function vincularEnviosFrenet(): Promise<void> {
       const chave = CHAVE_BLING[empresa]
       const idPorNumero = await idsDosPedidos(chave, new Set(pendentes.map((e) => e.pedido)))
       let ligadosAgora = 0
+      let importadosAgora = 0
+      const motivos = { pedidoNaoAchado: 0, semNota: 0, semTransportadoraFrenet: 0 }
       for (const e of pendentes) {
         // marca a tentativa já: se não ligar, só volta daqui a 24h; se ligar, sai da lista pelo frenetShipmentId
         tentadoEm.set(e.shipmentId, Date.now())
         const idPedido = idPorNumero.get(e.pedido)
-        if (!idPedido) continue
+        if (!idPedido) { motivos.pedidoNaoAchado++; continue }
         await pausa()
-        const nf = await nfDoPedido(chave, idPedido, e.pedido)
-        if (!nf) continue
+        const nfBling = await nfDoPedido(chave, idPedido, e.pedido)
+        if (!nfBling) { motivos.semNota++; continue }
+        const nf = nfBling.numero
         // o número da NF pode vir com ou sem zeros à esquerda: procura nos dois formatos
         const semZeros = nf.replace(/^0+/, '')
-        const pedido = await prisma.order.findFirst({
+        let pedido = await prisma.order.findFirst({
           where: { orderNumber: { in: [...new Set([`${empresa}-NF-${nf}`, `${empresa}-NF-${semZeros.padStart(6, '0')}`, `${empresa}-NF-${semZeros}`])] } },
           select: { id: true, orderNumber: true, nfIssuedAt: true, trackingCode: true },
         })
-        if (!pedido) continue // NF fora do Order Tracker (transportador sem rastreio, ou ainda não importada)
+        if (!pedido) {
+          // NF fora do Order Tracker (transportador errado, vazio ou sem rastreio): a etiqueta da Frenet prova
+          // que foi enviada — importa a NF do Bling com a transportadora da Frenet
+          const transportadora = await transportadoraFrenet(e.servico)
+          if (!transportadora) { motivos.semTransportadoraFrenet++; continue }
+          await pausa()
+          const importado = await importarNfPelaFrenet(chave, nfBling.id, transportadora)
+          if (!importado) { motivos.semNota++; continue }
+          pedido = { ...importado, trackingCode: null }
+          importadosAgora++
+          console.log(`[Frenet] ${importado.orderNumber}: NF importada pela Frenet (transportador da nota fora do rastreio)`)
+        }
         const antiga = !!pedido.nfIssuedAt && Date.now() - pedido.nfIssuedAt.getTime() > DIAS_SEM_AVISO_RETROATIVO * 86400000
         await prisma.order.update({
           where: { id: pedido.id },
@@ -110,7 +136,9 @@ export async function vincularEnviosFrenet(): Promise<void> {
         tentadoEm.delete(e.shipmentId)
         console.log(`[Frenet] ${pedido.orderNumber}: envio ${e.shipmentId} ligado (código ${e.codigo}, ${e.servico})${antiga ? ' — sem aviso retroativo' : ''}`)
       }
-      console.log(`[Frenet] ${empresa}: ${ligadosAgora} envio(s) ligado(s) agora · ${pendentes.length - ligadosAgora} sem nota encontrada no Order Tracker`)
+      console.log(`[Frenet] ${empresa}: ${ligadosAgora} envio(s) ligado(s) agora (${importadosAgora} com NF importada pela Frenet) · `
+        + `não ligados: ${motivos.pedidoNaoAchado} pedido não achado no Bling, ${motivos.semNota} pedido sem NF, `
+        + `${motivos.semTransportadoraFrenet} sem transportadora marcada "Frenet"`)
     } catch (err) {
       console.error(`[Frenet] ${empresa}: erro ao ligar envios:`, err instanceof Error ? err.message : err)
     }
