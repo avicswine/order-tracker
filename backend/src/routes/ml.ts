@@ -2,7 +2,8 @@ import { Router, Request, Response } from 'express'
 import crypto from 'crypto'
 import { mlAuthUrl, mlExchangeCode, mlStatus, syncMlClaims, mlClaimMessages, mlClaimResponder, mlConversaResponder, mlConversasPendentes, mlVarrerMensagens, mlAtualizarClaim, mlReconciliarClaims, mlSubirAnexo, ordersDoPack, ML_MSG_MAX_CHARS, ML_COMPANIES, type MlCompany } from '../services/mercadolivre'
 import { gerarImagemRastreio, type EventoRastreio } from '../services/imagemRastreio'
-import { cicloEnviosMl, notificarStatusMl, PORTAL_URL, TRACKING_MSG, TRACKING_COMENTARIO, type MlEnvioStatus } from '../services/mlEnvios'
+import { cicloEnviosMl, notificarStatusMl, TRACKING_MSG, TRACKING_COMENTARIO, type MlEnvioStatus } from '../services/mlEnvios'
+import { linkDoPortal } from '../services/portal'
 import { prisma } from '../lib/prisma'
 
 // Rotas autenticadas (montadas com requireAuth)
@@ -315,7 +316,7 @@ router.get('/envios/pendentes', async (_req: Request, res: Response) => {
   })
   res.json({
     pendentes,
-    config: { portalUrl: PORTAL_URL, trackingMsg: TRACKING_MSG, trackingComentario: TRACKING_COMENTARIO, auto: process.env.ML_ENVIOS_AUTO === '1' },
+    config: { portalUrl: `AVIC e EQUI: ${linkDoPortal('avic')} · AGRO: ${linkDoPortal('agro')}`, trackingMsg: TRACKING_MSG, trackingComentario: TRACKING_COMENTARIO, auto: process.env.ML_ENVIOS_AUTO === '1' },
   })
 })
 

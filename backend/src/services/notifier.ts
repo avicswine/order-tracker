@@ -5,8 +5,7 @@ import { sendEmail } from './emailer'
 // import de tipo apenas — o módulo em si é carregado sob demanda em dispatchMl,
 // porque mercadolivre → routes/bling → notifier fecha um ciclo de importação
 import type { MlCompany } from './mercadolivre'
-
-const PORTAL_URL = process.env.PORTAL_URL || 'https://order-tracker-production-4189.up.railway.app/portal/'
+import { linkDoPortal } from './portal'
 
 // Mensagem pós-venda do ML: o próprio ML corta em 350 caracteres
 // (`seller_max_message_length`) e devolve 400 acima disso.
@@ -17,7 +16,7 @@ const ML_LIMITE_TEXTO = 350
 
 // Fecho das mensagens de despacho no chat do ML, com o link do nosso portal de rastreio.
 // Decisão do José (23/11/2026): o link é do nosso próprio rastreio e vai na mensagem.
-const RASTREIO_ML = ` Para rastrear, acesse ${PORTAL_URL} e informe seu CPF ou CNPJ.`
+const rastreioMl = (senderCnpj: string | null) => ` Para rastrear, acesse ${portalDoPedido(senderCnpj)} e informe seu CPF ou CNPJ.`
 
 // Atraso só vira aviso a partir daqui — atrasos curtos costumam se resolver sozinhos
 export const ATRASO_MIN_DIAS = 3
@@ -55,6 +54,11 @@ const SENDER_TO_WPP: Record<string, WppCompany> = {
   '47715256000149': 'avic',     // AVIC
   '54695386000122': 'agro',     // AGROGRANJA
   // Equipage não tem WhatsApp — vai por email
+}
+
+// Portal de rastreio da empresa que emitiu a nota (a EQUI, fora desta lista, usa o da AVIC)
+function portalDoPedido(senderCnpj: string | null): string {
+  return linkDoPortal(senderCnpj ? SENDER_TO_WPP[senderCnpj.replace(/\D/g, '')] : null)
 }
 
 // Assinatura de email por empresa (logo + sites)
@@ -218,12 +222,13 @@ function buildWhatsAppMessage(order: {
   estimatedDelivery: Date | null
   lastTracking: string | null
   transportadora?: string | null
+  senderCnpj: string | null
 }, isFirstToday: boolean, isFirstEver: boolean): string {
   const evento = formatTrackingText(order.lastTracking ?? '')
   const previsao = order.estimatedDelivery ? formatDate(order.estimatedDelivery) : null
   const delivered = isDeliveryEvent(evento)
 
-  const rodape = `\nPara acompanhar o rastreio, basta acessar o link:\n${PORTAL_URL}\n\nE digitar o seu CPF ou CNPJ.\nAgradecemos a preferência. 🙏`
+  const rodape = `\nPara acompanhar o rastreio, basta acessar o link:\n${portalDoPedido(order.senderCnpj)}\n\nE digitar o seu CPF ou CNPJ.\nAgradecemos a preferência. 🙏`
 
   if (delivered) {
     return `*ENTREGUE* ✅\nOlá, ${order.customerName.split(' ')[0]}! Que ótima notícia! 🎉\n\nSua encomenda chegou ao destino.\n\nEsperamos que tudo esteja conforme o pedido. Qualquer dúvida, estamos à disposição.\n\nAgradecemos a preferência! 🙏`
@@ -276,7 +281,7 @@ function buildEmailHtml(order: {
   ${order.transportadora && isFirstEver ? `<p>🚛 <strong>Transportadora:</strong> ${order.transportadora}</p>` : ''}
   ${previsao && isFirstEver ? `<p>📅 <strong>Previsão de entrega:</strong> ${previsao}</p>` : ''}
   <p>Para acompanhar o rastreio:<br>
-    <a href="${PORTAL_URL}" style="color:#1d4ed8">${PORTAL_URL}</a><br>
+    <a href="${portalDoPedido(order.senderCnpj)}" style="color:#1d4ed8">${portalDoPedido(order.senderCnpj)}</a><br>
     Digite seu CPF ou CNPJ.
   </p>`}
   <p style="color:#64748b;font-size:13px">Agradecemos a preferência! 🙏</p>
@@ -501,7 +506,7 @@ export async function notifyOrderUpdate(order: {
     : `Olá, ${primeiroNome}! Seu pedido foi despachado e já está a caminho. 📦`
       + (order.transportadora ? ` Transportadora: ${order.transportadora}.` : '')
       + (previsao ? ` Previsão de entrega: ${previsao}.` : '')
-      + RASTREIO_ML
+      + rastreioMl(order.senderCnpj)
 
   await dispatch(order.id, eventHash, subject, wppMessage, emailHtml,
     { phone: order.customerPhone, email: order.customerEmail, senderCnpj: order.senderCnpj },
@@ -534,7 +539,7 @@ async function notifyOutForDelivery(order: {
   const wppMessage = `*SAIU PARA ENTREGA* 🚚📍\nOlá, ${primeiroNome}! Seu pedido NF ${nf} teve uma atualização:\n${evento}\n\n`
     + `🏠 Ele deve chegar em breve — por favor, garanta que haja alguém disponível para receber no endereço de entrega.\n\n`
     + `⚠️ *Atenção na hora de receber sua mercadoria:* sempre confira se o número de volumes da nota fiscal confere com o total de volumes a receber. Certifique-se também de que nenhuma embalagem está danificada.\n`
-    + `\nPara acompanhar o rastreio, basta acessar o link:\n${PORTAL_URL}\n\nE digitar o seu CPF ou CNPJ.\nAgradecemos a preferência. 🙏`
+    + `\nPara acompanhar o rastreio, basta acessar o link:\n${portalDoPedido(order.senderCnpj)}\n\nE digitar o seu CPF ou CNPJ.\nAgradecemos a preferência. 🙏`
 
   const emailHtml = `<!DOCTYPE html>
 <html>
@@ -547,7 +552,7 @@ async function notifyOutForDelivery(order: {
     ⚠️ <strong>Atenção na hora de receber sua mercadoria:</strong> sempre confira se o número de volumes da nota fiscal confere com o total de volumes a receber. Certifique-se também de que nenhuma embalagem está danificada.
   </p>
   <p>Para acompanhar o rastreio:<br>
-    <a href="${PORTAL_URL}" style="color:#1d4ed8">${PORTAL_URL}</a><br>
+    <a href="${portalDoPedido(order.senderCnpj)}" style="color:#1d4ed8">${portalDoPedido(order.senderCnpj)}</a><br>
     Digite seu CPF ou CNPJ.
   </p>
   <p style="color:#64748b;font-size:13px">Agradecemos a preferência! 🙏</p>
@@ -591,7 +596,7 @@ export async function notifyBatchEnviado(order: {
   const primeiroNome = order.customerName.split(' ')[0]
   const dataEnvio = order.shippedAt ? formatDate(order.shippedAt) : null
   const previsao = order.estimatedDelivery ? formatDate(order.estimatedDelivery) : null
-  const rodape = `\nPara acompanhar o rastreio, basta acessar o link:\n${PORTAL_URL}\n\nE digitar o seu CPF ou CNPJ.\nAgradecemos a preferência. 🙏`
+  const rodape = `\nPara acompanhar o rastreio, basta acessar o link:\n${portalDoPedido(order.senderCnpj)}\n\nE digitar o seu CPF ou CNPJ.\nAgradecemos a preferência. 🙏`
 
   const linhaEnvio = dataEnvio
     ? `Seu pedido NF ${nf} foi enviado no dia ${dataEnvio}.`
@@ -607,7 +612,7 @@ export async function notifyBatchEnviado(order: {
   <p>${linhaEnvio}</p>
   ${previsao ? `<p>📅 <strong>Previsão de entrega:</strong> ${previsao}</p>` : ''}
   <p>Para acompanhar o rastreio:<br>
-    <a href="${PORTAL_URL}" style="color:#1d4ed8">${PORTAL_URL}</a><br>
+    <a href="${portalDoPedido(order.senderCnpj)}" style="color:#1d4ed8">${portalDoPedido(order.senderCnpj)}</a><br>
     Digite seu CPF ou CNPJ.
   </p>
   <p style="color:#64748b;font-size:13px">Agradecemos a preferência! 🙏</p>
@@ -619,7 +624,7 @@ export async function notifyBatchEnviado(order: {
 
   const mlMessage = `Olá, ${primeiroNome}! ${dataEnvio ? `Seu pedido foi enviado no dia ${dataEnvio}.` : 'Seu pedido já está a caminho.'} 📦`
     + (previsao ? ` Previsão de entrega: ${previsao}.` : '')
-    + RASTREIO_ML
+    + rastreioMl(order.senderCnpj)
 
   await dispatch(
     order.id, eventHash, subject, wppMessage, emailHtml,

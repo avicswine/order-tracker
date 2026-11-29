@@ -2,7 +2,8 @@
 // Rodar: railway run npx tsx src/scripts/_me1-um.ts <numeroDaNF>
 import { prisma } from '../lib/prisma'
 import { loadTokensFromDB } from '../routes/bling'
-import { vincularVendasMe1, notificarStatusMl, PORTAL_URL, TRACKING_MSG } from '../services/mlEnvios'
+import { vincularVendasMe1, notificarStatusMl, TRACKING_MSG } from '../services/mlEnvios'
+import { linkDoPortal } from '../services/portal'
 import type { MlCompany } from '../services/mercadolivre'
 
 async function main() {
@@ -31,7 +32,7 @@ async function main() {
 
   const company = o.mlCompany as MlCompany
   if (!o.mlShippedNotifiedAt) {
-    console.log(`→ "a caminho" com tracking_url=${PORTAL_URL}`)
+    console.log(`→ "a caminho" com tracking_url=${linkDoPortal(company)}`)
     console.log(`  tracking_number="${TRACKING_MSG}"`)
     await notificarStatusMl(company, o.mlShipmentId!, 'shipped', {
       date: o.shippedAt, comment: o.lastTracking ?? undefined, comTracking: true,

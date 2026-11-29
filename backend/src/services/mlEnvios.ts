@@ -15,6 +15,7 @@ import { prisma } from '../lib/prisma'
 import { ML_COMPANIES, mlAuth, type MlCompany, type MlAuth } from './mercadolivre'
 import { consultarNumeroPedidoLoja, buscarNfsPorNumerosLoja } from '../routes/bling'
 import { isOutForDeliveryEvent } from './notifier'
+import { linkDoPortal } from './portal'
 
 const ML_API = 'https://api.mercadolibre.com'
 const SERVICE_ID_BRASIL = 11        // service_id de ME1 no MLB (tabela oficial por país)
@@ -34,9 +35,6 @@ export function cnpjVariantes(company: MlCompany): string[] {
 }
 const COMPANY_BLING_KEY: Record<MlCompany, string> = { avic: 'avic', agro: 'agrogranja', equi: 'equipage' }
 
-export const PORTAL_URL =
-  process.env.ML_ENVIOS_PORTAL_URL?.trim() ||
-  'https://order-tracker-production-4189.up.railway.app/portal/'
 // O campo tracking_number do ML aceita SÓ letras e números (testado 12/09/2026): espaço é
 // removido e separadores — hífen, ponto, underscore — fazem o ML descartar o valor inteiro.
 // Daí o CamelCase, que fica legível sem separador. A frase completa vai no comentário, que
@@ -135,7 +133,7 @@ export async function notificarStatusMl(
     // tracking_number e tracking_url andam SEMPRE juntos (ou nenhum dos dois)
     if (opts.comTracking) {
       body.tracking_number = TRACKING_MSG
-      body.tracking_url = PORTAL_URL
+      body.tracking_url = linkDoPortal(company)
     }
     await axios.post(`${ML_API}/v2/shipments/${shipmentId}/seller_notifications`, body, auth.H)
   }
