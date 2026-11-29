@@ -49,8 +49,11 @@ export async function runTrackingSync(onProgress?: ProgressCallback, systems?: T
 
   async function processOne(order: typeof orders[number]): Promise<void> {
     const carrier = order.carrier!
-    const cnpj = order.senderCnpj!
+    // nota emitida pelo cliente (devolução de cliente CNPJ): a transportadora a conhece pelo CNPJ dele
+    const cnpj = order.cnpjRastreio ?? order.senderCnpj!
     const nf = order.nfNumber!
+    // devolução: ninguém é avisado (nem cliente, nem transportadora) e não vira pendência de pós-venda
+    const devolucao = order.tipoEnvio === 'DEVOLUCAO'
 
     try {
       let result
@@ -189,7 +192,7 @@ export async function runTrackingSync(onProgress?: ProgressCallback, systems?: T
         console.log(`[Tracking] ${order.orderNumber}: primeiro rastreio da Frenet sem aviso ao cliente (nota antiga)`)
       } else
       // Notifica o cliente se lastTracking mudou (fire-and-forget)
-      if (!semDados && lastEvent && lastEvent !== order.lastTracking) {
+      if (!devolucao && !semDados && lastEvent && lastEvent !== order.lastTracking) {
         const estimatedDelivery = (updates.estimatedDelivery as Date | undefined) ?? order.estimatedDelivery
         notifyOrderUpdate({
           id: order.id,
@@ -215,7 +218,7 @@ export async function runTrackingSync(onProgress?: ProgressCallback, systems?: T
       // em massa de notas antigas com status possivelmente desatualizado.
       const emissao = order.nfIssuedAt ? new Date(order.nfIssuedAt).getTime() : 0
       const nfRecente = emissao > 0 && (Date.now() - emissao) <= CARRIER_NOTIFY_MAX_AGE_DAYS * 86400000
-      if (!semDados && carrier.whatsappResponsavel && nfRecente && result.hasOccurrence) {
+      if (!devolucao && !semDados && carrier.whatsappResponsavel && nfRecente && result.hasOccurrence) {
         const estimatedDelivery = (updates.estimatedDelivery as Date | undefined) ?? order.estimatedDelivery
         notifyCarrier({
           id: order.id, orderNumber: order.orderNumber, nfNumber: order.nfNumber,
@@ -228,7 +231,7 @@ export async function runTrackingSync(onProgress?: ProgressCallback, systems?: T
 
       // Pendências de pós-venda automáticas (mesma janela de recência do aviso à transportadora):
       // ocorrência cria na hora; atraso só com 3+ dias da previsão. Entrega resolve as automáticas.
-      if (!semDados && nfRecente) {
+      if (!devolucao && !semDados && nfRecente) {
         const estimatedDelivery = (updates.estimatedDelivery as Date | undefined) ?? order.estimatedDelivery
         const statusFinal = (updates.status as OrderStatus | undefined) ?? order.status
         const pendBase = {

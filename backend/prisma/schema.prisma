@@ -69,6 +69,13 @@ model Order {
   frenetServico         String?
   // o próximo rastreio não avisa o cliente (código ligado a uma nota antiga: o aviso chegaria atrasado)
   silenciarProximoAviso Boolean    @default(false)
+  // venda, devolução/conserto (produto voltando do cliente) ou envio ao cliente que não é venda (bonificação, outras
+  // saídas, retorno de conserto, garantia) — sai da natureza da operação da NF no Bling (services/tipoEnvio.ts)
+  tipoEnvio         TipoEnvio     @default(VENDA)
+  naturezaOperacao  String?
+  // CNPJ para consultar a transportadora quando a nota foi emitida pelo cliente (remessa para conserto de cliente CNPJ):
+  // a transportadora conhece a nota pelo emitente, não pela AVIC/AGRO/EQUI
+  cnpjRastreio      String?
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
   statusHistory     StatusHistory[]
@@ -79,6 +86,7 @@ model Order {
   @@index([nfNumber])
   @@index([estimatedDelivery, status])
   @@index([mlShipmentId])
+  @@index([tipoEnvio, status])
   @@map("orders")
 }
 
@@ -389,6 +397,12 @@ enum UserRole {
   ADMIN
   VIEWER
   FINANCEIRO // só a aba DIFAL, sem a configuração dos estados
+}
+
+enum TipoEnvio {
+  VENDA
+  DEVOLUCAO
+  ENVIO_CLIENTE
 }
 
 enum OrderStatus {

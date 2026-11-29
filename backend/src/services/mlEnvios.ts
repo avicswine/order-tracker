@@ -263,6 +263,7 @@ export async function revisarMe1PeloMl(dias = 20): Promise<{ vinculados: number;
           nfNumber: { in: [nf, String(parseInt(nf, 10)), nf.padStart(6, '0')] },
           senderCnpj: { in: cnpjVariantes(company) },
           mlShipmentId: null,
+          tipoEnvio: { not: 'DEVOLUCAO' },   // devolução tem numeração própria e nunca é a venda do ML
         },
         select: { id: true, orderNumber: true },
       })
@@ -304,6 +305,7 @@ export async function vincularVendasMe1(dias = 60): Promise<{ vinculados: number
       nfIssuedAt: { gte: desde },
       mlShipmentId: null,
       mlSemEnvio: false,
+      tipoEnvio: { not: 'DEVOLUCAO' },   // devolução nunca é a venda do ML
       status: { in: [OrderStatus.IN_TRANSIT, OrderStatus.DELIVERED] },
       OR: [{ mlVinculoTentadoAt: null }, { mlVinculoTentadoAt: { lt: reTentarAntesDe } }],
     },
