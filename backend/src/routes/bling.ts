@@ -4,7 +4,7 @@ import { prisma } from '../lib/prisma'
 import { Prisma, TrackingSystem, type TipoEnvio } from '@prisma/client'
 import { notifyFaturado } from '../services/notifier'
 import { classificarNota } from '../services/tipoEnvio'
-import { ligarNotaAPendencia } from '../services/pendenciaEnvios'
+import { ligarNotaAPendencia, completarDocumentoDasPendencias } from '../services/pendenciaEnvios'
 
 const router = Router()
 const publicRouter = Router()
@@ -208,6 +208,16 @@ export async function consultarNumeroPedidoLoja(
   } catch {
     return { ok: false, numero: null }
   }
+}
+
+/** CPF/CNPJ do cliente de uma NF de venda no Bling (só dígitos), pela empresa emitente; null se não achar */
+async function documentoDoClienteNaNf(nfNumero: string, senderCnpj: string): Promise<string | null> {
+  const companyKey = Object.keys(COMPANIES).find((k) => COMPANIES[k].cnpj.replace(/\D/g, '') === senderCnpj && tokens[k])
+  if (!companyKey) return null
+  const alvo = String(parseInt(nfNumero, 10))
+  const lista = (await blingGet(companyKey, `/nfe?numero=${encodeURIComponent(alvo)}`)) as BlingListResponse
+  const nf = (lista?.data ?? []).find((n) => String(parseInt(String(n.numero), 10)) === alvo)
+  return nf?.contato?.numeroDocumento?.replace(/\D/g, '') || null
 }
 
 export async function numeroPedidoLojaDaNf(companyKey: string, nfNumero: string): Promise<string | null> {
@@ -688,6 +698,10 @@ export async function runBlingSync(limite?: number, onlyCompany?: string, onProg
     console.log('[Bling] Nenhuma empresa conectada — sync ignorado.')
     return { totalCriados: 0, totalIgnorados: 0, results: {} }
   }
+
+  // reclamações do ML sem o CPF/CNPJ do cliente: completa antes, para as notas de devolução desta rodada se ligarem
+  // String(err): o erro do axios traz o token do Bling no cabeçalho — não vai para o log
+  await completarDocumentoDasPendencias(documentoDoClienteNaNf).catch((err) => console.error('[Pendencias] Erro ao completar documentos:', String(err)))
 
   const results: Record<string, { criados: number; ignorados: number }> = {}
   let runningCriados = 0

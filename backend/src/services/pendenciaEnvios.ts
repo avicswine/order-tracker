@@ -2,7 +2,7 @@
 // remessa para conserto, retorno de conserto, bonificação, devolução de venda. A ligação é pelo CPF/CNPJ do cliente
 // e pelo tipo (tiposDePendenciaDaNota). Pedido do José, 29/11/2026.
 import { prisma } from '../lib/prisma'
-import type { OrderStatus, PendenciaStatus, TipoEnvio } from '@prisma/client'
+import type { OrderStatus, PendenciaStatus, PendenciaTipo, TipoEnvio } from '@prisma/client'
 import { tiposDePendenciaDaNota } from './tipoEnvio'
 
 /** ao abrir a pendência, notas do cliente emitidas até estes dias antes também são ligadas */
@@ -17,6 +17,72 @@ function cnpjVariantes(cnpj: string): string[] {
   return [d, `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`]
 }
 
+/** tipos de pendência que recebem notas (os que tiposDePendenciaDaNota pode devolver) */
+const TIPOS_QUE_RECEBEM_NOTAS: PendenciaTipo[] = ['DEFEITO', 'ITEM_TROCADO', 'ITEM_FALTANTE', 'DEVOLUCAO', 'RECLAMACAO_ML']
+
+/** pendência cuja NF o Bling não achou: só tenta de novo depois disso (não repete a consulta a cada rodada) */
+const REPETIR_BUSCA_NF_MS = 24 * 3600_000
+const buscaNfTentadaEm = new Map<string, number>()
+
+/**
+ * Pendência aberta sem o CPF/CNPJ do cliente (reclamação do ML, que a rotina de reclamações cria sem ele): completa com
+ * o da venda no painel, achada pelo pedido do ML ou pela NF; venda fora do painel (Mercado Envios), pela NF no Bling
+ * (`documentoNaNf`, uma consulta por pendência). Nenhuma chamada ao Mercado Livre.
+ * Roda no começo de cada sincronização do Bling, antes de as notas novas serem ligadas.
+ */
+export async function completarDocumentoDasPendencias(
+  documentoNaNf: (nf: string, senderCnpj: string) => Promise<string | null>,
+): Promise<number> {
+  const semDocumento = await prisma.pendencia.findMany({
+    where: {
+      status: { not: 'RESOLVIDA' }, clienteDocumento: null,
+      // só os tipos que recebem notas (atraso e ocorrência não: são do rastreio da própria venda)
+      tipo: { in: TIPOS_QUE_RECEBEM_NOTAS },
+      OR: [{ orderId: { not: null } }, { mlOrderId: { not: null } }, { nfNumber: { not: null } }],
+    },
+    select: { id: true, tipo: true, mlOrderId: true, mlPackId: true, nfNumber: true, senderCnpj: true, orderId: true },
+  })
+  let completadas = 0
+  for (const p of semDocumento) {
+    try {
+      const pedidosMl = [p.mlOrderId, p.mlPackId].filter((v): v is string => !!v)
+      const nf = p.nfNumber ? String(parseInt(p.nfNumber, 10)) : null
+      // a venda: o pedido já ligado; senão pelo pedido do ML ou pela NF
+      const venda = p.orderId
+        ? await prisma.order.findUnique({ where: { id: p.orderId }, select: { id: true, recipientCnpj: true } })
+        : await prisma.order.findFirst({
+          where: {
+            tipoEnvio: 'VENDA',
+            recipientCnpj: { not: null },
+            OR: [
+              ...(pedidosMl.length ? [{ mlOrderId: { in: pedidosMl } }] : []),
+              ...(nf && p.senderCnpj ? [{ nfNumber: { in: [nf, nf.padStart(6, '0'), p.nfNumber!] }, senderCnpj: { in: cnpjVariantes(p.senderCnpj) } }] : []),
+            ],
+          },
+          select: { id: true, recipientCnpj: true },
+        })
+      let documento = venda ? digitos(venda.recipientCnpj) : ''
+      if (!documento && nf && p.senderCnpj && Date.now() - (buscaNfTentadaEm.get(p.id) ?? 0) > REPETIR_BUSCA_NF_MS) {
+        buscaNfTentadaEm.set(p.id, Date.now())
+        documento = digitos(await documentoNaNf(nf, p.senderCnpj))
+      }
+      if (!documento) continue
+      await prisma.pendencia.update({
+        where: { id: p.id },
+        data: { clienteDocumento: documento, ...(p.orderId || !venda ? {} : { orderId: venda.id }) },
+      })
+      // notas desse cliente que entraram antes de a pendência ter o documento
+      await ligarNotasRecentes({ id: p.id, tipo: p.tipo, clienteDocumento: documento, senderCnpj: p.senderCnpj })
+      completadas++
+    } catch (err) {
+      // uma pendência com erro não impede as outras; ela tenta de novo na próxima rodada (ou em 24h, se foi ao Bling)
+      console.error(`[Pendencias] Erro ao completar o documento da pendência ${p.id}:`, String(err))
+    }
+  }
+  if (completadas > 0) console.log(`[Pendencias] ${completadas} pendência(s) completada(s) com o CPF/CNPJ do cliente`)
+  return completadas
+}
+
 /** nota nova de devolução/envio ao cliente: liga à pendência aberta mais antiga do mesmo cliente, empresa e tipo */
 export async function ligarNotaAPendencia(order: {
   id: string; orderNumber: string; tipoEnvio: TipoEnvio; naturezaOperacao: string | null
@@ -25,11 +91,15 @@ export async function ligarNotaAPendencia(order: {
   const tipos = tiposDePendenciaDaNota(order.tipoEnvio, order.naturezaOperacao)
   const documento = digitos(order.recipientCnpj)
   if (tipos.length === 0 || !documento || !order.senderCnpj) return
-  const pendencia = await prisma.pendencia.findFirst({
-    where: { status: { not: 'RESOLVIDA' }, clienteDocumento: documento, senderCnpj: digitos(order.senderCnpj), tipo: { in: tipos } },
-    orderBy: { createdAt: 'asc' },
-    select: { id: true, tipo: true },
-  })
+  const doCliente = { status: { not: 'RESOLVIDA' as const }, clienteDocumento: documento, senderCnpj: digitos(order.senderCnpj) }
+  // a pendência aberta pela equipe (cmvsync, ⋮ ou tela) vem antes da reclamação do ML: a reclamação costuma ser a mais
+  // antiga (guarda a data de abertura no ML) e "roubaria" a nota da pendência que acompanha o caso
+  const daEquipe = tipos.filter((t) => t !== 'RECLAMACAO_ML')
+  const pendencia = (daEquipe.length ? await prisma.pendencia.findFirst({
+    where: { ...doCliente, tipo: { in: daEquipe } }, orderBy: { createdAt: 'asc' }, select: { id: true, tipo: true },
+  }) : null) ?? (tipos.includes('RECLAMACAO_ML') ? await prisma.pendencia.findFirst({
+    where: { ...doCliente, tipo: 'RECLAMACAO_ML' }, orderBy: { createdAt: 'asc' }, select: { id: true, tipo: true },
+  }) : null)
   if (!pendencia) return
   await prisma.order.update({ where: { id: order.id }, data: { pendenciaId: pendencia.id } })
   console.log(`[Pendencias] ${order.orderNumber} ligada à pendência ${pendencia.id} (${pendencia.tipo})`)

@@ -38,11 +38,13 @@ export function classificarNota(tipoNota: 0 | 1, natureza: string | null | undef
  *   remessa em garantia                                       → DEFEITO
  *   devolução de venda                                        → DEVOLUCAO
  *   bonificação e outras saídas (item que faltou)             → ITEM_FALTANTE
+ * Nota de conserto ou devolução também resolve uma reclamação do Mercado Livre (RECLAMACAO_ML): ex.: devolução de
+ * ventilador vendido pelo ML que precisa de coleta por transportadora (José, 29/11/2026).
  */
 export function tiposDePendenciaDaNota(tipoEnvio: TipoEnvio, natureza: string | null | undefined): PendenciaTipo[] {
   const n = sem(natureza ?? '')
-  if (/CONSERTO/.test(n) && tipoEnvio !== 'VENDA') return ['DEFEITO', 'ITEM_TROCADO']
-  if (tipoEnvio === 'DEVOLUCAO') return ['DEVOLUCAO']
+  if (/CONSERTO/.test(n) && tipoEnvio !== 'VENDA') return ['DEFEITO', 'ITEM_TROCADO', 'RECLAMACAO_ML']
+  if (tipoEnvio === 'DEVOLUCAO') return ['DEVOLUCAO', 'RECLAMACAO_ML']
   if (tipoEnvio === 'ENVIO_CLIENTE') return /GARANTIA/.test(n) ? ['DEFEITO'] : ['ITEM_FALTANTE']
   return []
 }
