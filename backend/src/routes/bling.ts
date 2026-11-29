@@ -544,6 +544,87 @@ async function resolveCarrier(companyKey: string, nfId: number, nfNumero: string
   return undefined
 }
 
+/** a NF como a lista (/nfe) e o detalhe (/nfe/{id}) do Bling a entregam: só o que vira pedido */
+interface NfParaPedido {
+  numero?: number | string
+  valor?: number
+  dataEmissao?: string
+  contato?: { nome?: string; email?: string; telefone?: string; numeroDocumento?: string }
+  destinatario?: { numeroDocumento?: string }
+}
+
+/**
+ * Cria o pedido do Order Tracker a partir de uma NF do Bling — a mesma regra para a importação normal e para a
+ * importação pela Frenet. Avisa FATURADO só se a NF foi emitida há até 48h (não dispara aviso retroativo).
+ */
+async function criarPedidoDaNf(
+  company: { name: string; code: string; cnpj: string }, nf: NfParaPedido, resolved: ResolveCarrierResult, nota: string,
+) {
+  const newOrder = await prisma.order.create({
+    data: {
+      orderNumber: `${company.code}-NF-${nf.numero}`,
+      customerName: nf.contato?.nome ?? 'Cliente não informado',
+      customerEmail: nf.contato?.email ?? null,
+      customerPhone: nf.contato?.telefone?.replace(/\D/g, '') || null,
+      nfNumber: String(nf.numero),
+      nfValue: nf.valor ?? null,
+      nfIssuedAt: nf.dataEmissao ? new Date(nf.dataEmissao) : null,
+      senderCnpj: company.cnpj,
+      recipientCnpj: (nf.contato?.numeroDocumento ?? nf.destinatario?.numeroDocumento)?.replace(/\D/g, '') ?? null,
+      carrierId: resolved.carrierId,
+      linkDanfe: resolved.linkDanfe,
+      nfKey: resolved.nfKey,
+      // o pedido já nasce sabendo que é de marketplace: é o que a trava do
+      // notifier lê para NÃO avisar o comprador fora da plataforma. Antes isso
+      // só chegava horas depois, pelo vínculo ME1, e o aviso de faturamento já
+      // tinha ido por WhatsApp (cl. 3.b dos Termos do ML)
+      mlOrderId: resolved.mlOrderId,
+      mlCompany: resolved.mlCompany,
+      statusHistory: { create: { status: 'PENDING', note: nota } },
+    },
+  })
+
+  // Notifica cliente FATURADO apenas se a NF foi emitida recentemente (≤48h).
+  // Evita disparar FATURADO retroativo ao importar NFs antigas (ex: transportadora
+  // liberada depois, ou reimportação).
+  const emissao = newOrder.nfIssuedAt ? newOrder.nfIssuedAt.getTime() : 0
+  const recente = emissao > 0 && (Date.now() - emissao) <= 48 * 60 * 60 * 1000
+  if (recente) {
+    notifyFaturado({
+      id: newOrder.id,
+      orderNumber: newOrder.orderNumber,
+      nfNumber: newOrder.nfNumber,
+      customerName: newOrder.customerName,
+      customerEmail: newOrder.customerEmail,
+      customerPhone: newOrder.customerPhone,
+      senderCnpj: newOrder.senderCnpj,
+      linkDanfe: resolved.linkDanfe,
+      nfIssuedAt: newOrder.nfIssuedAt,
+    }).catch(err => console.error(`[Notifier] Erro ao notificar FATURADO ${newOrder.orderNumber}:`, err))
+  }
+  return newOrder
+}
+
+/**
+ * Traz para o Order Tracker uma NF do Bling enviada pela Frenet cujo transportador na nota está errado, vazio ou
+ * sem rastreio (por isso a importação normal a ignorou). A transportadora do pedido é a escolhida pela Frenet.
+ * Devolve o id do pedido (o que já existia, se outra rotina importou antes).
+ */
+export async function importarNfPelaFrenet(companyKey: string, nfId: number, carrierId: string): Promise<{ id: string; orderNumber: string; nfIssuedAt: Date | null } | null> {
+  const company = COMPANIES[companyKey]
+  if (!company) return null
+  const det = (await blingGet(companyKey, `/nfe/${nfId}`)) as { data?: NfParaPedido & { valorNota?: number; linkDanfe?: string; chaveAcesso?: string; intermediador?: { cnpj?: string }; numeroPedidoLoja?: string | number } }
+  const nf = det?.data
+  if (!nf?.numero) return null
+  const existente = await prisma.order.findUnique({ where: { orderNumber: `${company.code}-NF-${nf.numero}` }, select: { id: true, orderNumber: true, nfIssuedAt: true } })
+  if (existente) return existente
+  const { mlOrderId, mlCompany } = marketplaceDaNf(companyKey, det as BlingNFeDetailResponse, String(nf.numero))
+  const criado = await criarPedidoDaNf(company, { ...nf, valor: nf.valorNota },
+    { carrierId, linkDanfe: nf.linkDanfe ?? null, nfKey: nf.chaveAcesso ?? null, mlOrderId, mlCompany },
+    `Importado pela Frenet: envio com etiqueta, transportador da nota fora do rastreio (${company.name})`)
+  return { id: criado.id, orderNumber: criado.orderNumber, nfIssuedAt: criado.nfIssuedAt }
+}
+
 // POST /api/bling/sync - importa NFs de todas as empresas conectadas
 export async function runBlingSync(limite?: number, onlyCompany?: string, onProgress?: BlingProgressCallback) {
   if (syncRunning) {
@@ -624,48 +705,7 @@ export async function runBlingSync(limite?: number, onlyCompany?: string, onProg
             continue
           }
 
-          const newOrder = await prisma.order.create({
-            data: {
-              orderNumber: `${company.code}-NF-${nf.numero}`,
-              customerName: nf.contato?.nome ?? 'Cliente não informado',
-              customerEmail: nf.contato?.email ?? null,
-              customerPhone: nf.contato?.telefone?.replace(/\D/g, '') || null,
-              nfNumber: String(nf.numero),
-              nfValue: nf.valor ?? null,
-              nfIssuedAt: nf.dataEmissao ? new Date(nf.dataEmissao) : null,
-              senderCnpj: company.cnpj,
-              recipientCnpj: (nf.contato?.numeroDocumento ?? nf.destinatario?.numeroDocumento)?.replace(/\D/g, '') ?? null,
-              carrierId: resolved.carrierId,
-              linkDanfe: resolved.linkDanfe,
-              nfKey: resolved.nfKey,
-              // o pedido já nasce sabendo que é de marketplace: é o que a trava do
-              // notifier lê para NÃO avisar o comprador fora da plataforma. Antes isso
-              // só chegava horas depois, pelo vínculo ME1, e o aviso de faturamento já
-              // tinha ido por WhatsApp (cl. 3.b dos Termos do ML)
-              mlOrderId: resolved.mlOrderId,
-              mlCompany: resolved.mlCompany,
-              statusHistory: { create: { status: 'PENDING', note: `Importado do Bling (${company.name})` } },
-            },
-          })
-
-          // Notifica cliente FATURADO apenas se a NF foi emitida recentemente (≤48h).
-          // Evita disparar FATURADO retroativo ao importar NFs antigas (ex: transportadora
-          // liberada depois, ou reimportação).
-          const emissao = newOrder.nfIssuedAt ? newOrder.nfIssuedAt.getTime() : 0
-          const recente = emissao > 0 && (Date.now() - emissao) <= 48 * 60 * 60 * 1000
-          if (recente) {
-            notifyFaturado({
-              id: newOrder.id,
-              orderNumber: newOrder.orderNumber,
-              nfNumber: newOrder.nfNumber,
-              customerName: newOrder.customerName,
-              customerEmail: newOrder.customerEmail,
-              customerPhone: newOrder.customerPhone,
-              senderCnpj: newOrder.senderCnpj,
-              linkDanfe: resolved.linkDanfe,
-              nfIssuedAt: newOrder.nfIssuedAt,
-            }).catch(err => console.error(`[Notifier] Erro ao notificar FATURADO ${newOrder.orderNumber}:`, err))
-          }
+          await criarPedidoDaNf(company, nf, resolved, `Importado do Bling (${company.name})`)
 
           criados++
           runningCriados++
