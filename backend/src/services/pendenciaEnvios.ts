@@ -1,9 +1,9 @@
 // Liga a pendência de pós-venda (aberta no cmvsync ou na tela Pendências) às notas emitidas para resolvê-la:
 // remessa para conserto, retorno de conserto, bonificação, devolução de venda. A ligação é pelo CPF/CNPJ do cliente
-// e pelo tipo (tipoDePendenciaDaNota). Pedido do José, 29/11/2026.
+// e pelo tipo (tiposDePendenciaDaNota). Pedido do José, 29/11/2026.
 import { prisma } from '../lib/prisma'
 import type { OrderStatus, PendenciaStatus, TipoEnvio } from '@prisma/client'
-import { tipoDePendenciaDaNota } from './tipoEnvio'
+import { tiposDePendenciaDaNota } from './tipoEnvio'
 
 /** ao abrir a pendência, notas do cliente emitidas até estes dias antes também são ligadas */
 const DIAS_NOTA_ANTES_DA_PENDENCIA = 15
@@ -22,17 +22,17 @@ export async function ligarNotaAPendencia(order: {
   id: string; orderNumber: string; tipoEnvio: TipoEnvio; naturezaOperacao: string | null
   recipientCnpj: string | null; senderCnpj: string | null
 }): Promise<void> {
-  const tipo = tipoDePendenciaDaNota(order.tipoEnvio, order.naturezaOperacao)
+  const tipos = tiposDePendenciaDaNota(order.tipoEnvio, order.naturezaOperacao)
   const documento = digitos(order.recipientCnpj)
-  if (!tipo || !documento || !order.senderCnpj) return
+  if (tipos.length === 0 || !documento || !order.senderCnpj) return
   const pendencia = await prisma.pendencia.findFirst({
-    where: { status: { not: 'RESOLVIDA' }, clienteDocumento: documento, senderCnpj: digitos(order.senderCnpj), tipo },
+    where: { status: { not: 'RESOLVIDA' }, clienteDocumento: documento, senderCnpj: digitos(order.senderCnpj), tipo: { in: tipos } },
     orderBy: { createdAt: 'asc' },
-    select: { id: true },
+    select: { id: true, tipo: true },
   })
   if (!pendencia) return
   await prisma.order.update({ where: { id: order.id }, data: { pendenciaId: pendencia.id } })
-  console.log(`[Pendencias] ${order.orderNumber} ligada à pendência ${pendencia.id} (${tipo})`)
+  console.log(`[Pendencias] ${order.orderNumber} ligada à pendência ${pendencia.id} (${pendencia.tipo})`)
 }
 
 /** pendência nova: liga as notas do cliente emitidas pouco antes (a nota às vezes sai antes de a pendência ser aberta) */
@@ -51,7 +51,9 @@ export async function ligarNotasRecentes(pendencia: {
     },
     select: { id: true, tipoEnvio: true, naturezaOperacao: true },
   })
-  const ids = candidatas.filter((o) => tipoDePendenciaDaNota(o.tipoEnvio, o.naturezaOperacao) === pendencia.tipo).map((o) => o.id)
+  const ids = candidatas
+    .filter((o) => (tiposDePendenciaDaNota(o.tipoEnvio, o.naturezaOperacao) as string[]).includes(pendencia.tipo))
+    .map((o) => o.id)
   if (ids.length === 0) return 0
   await prisma.order.updateMany({ where: { id: { in: ids } }, data: { pendenciaId: pendencia.id } })
   return ids.length

@@ -25,7 +25,7 @@ export interface Carrier {
 }
 
 // Pós-vendas
-export type PendenciaTipo = 'ATRASO' | 'OCORRENCIA' | 'DEFEITO' | 'ITEM_FALTANTE' | 'DEVOLUCAO' | 'RECLAMACAO_ML' | 'OUTRO'
+export type PendenciaTipo = 'ATRASO' | 'OCORRENCIA' | 'DEFEITO' | 'ITEM_FALTANTE' | 'ITEM_TROCADO' | 'DEVOLUCAO' | 'RECLAMACAO_ML' | 'OUTRO'
 export type PendenciaOrigem = 'AUTO' | 'MANUAL' | 'MERCADO_LIVRE'
 export type PendenciaStatus = 'ABERTA' | 'EM_TRATAMENTO' | 'RESOLVIDA'
 

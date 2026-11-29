@@ -15,7 +15,7 @@ const router = Router()
 
 /** empresa no cmvsync → chave no Bling do order-tracker */
 const EMPRESA_BLING: Record<string, string> = { AVIC: 'avic', AGRO: 'agrogranja' }
-const TIPOS_DO_CMVSYNC: PendenciaTipo[] = ['ITEM_FALTANTE', 'DEFEITO', 'DEVOLUCAO']
+const TIPOS_DO_CMVSYNC: PendenciaTipo[] = ['ITEM_FALTANTE', 'ITEM_TROCADO', 'DEFEITO', 'DEVOLUCAO']
 /** consulta de situação: no máximo esta quantidade de vendas por chamada */
 const MAX_VENDAS_POR_CONSULTA = 200
 
@@ -32,7 +32,7 @@ router.post('/', async (req: Request, res: Response) => {
   const ids = [req.body?.orderId, req.body?.packId].map((v) => String(v ?? '').trim()).filter(Boolean)
   const cnpj = listarEmpresasBling().find((e) => e.key === EMPRESA_BLING[String(empresa)])?.cnpj
   if (!cnpj || ids.length === 0 || !TIPOS_DO_CMVSYNC.includes(tipo)) {
-    return res.status(400).json({ erro: 'informe empresa (AVIC/AGRO), orderId e tipo (ITEM_FALTANTE, DEFEITO ou DEVOLUCAO)' })
+    return res.status(400).json({ erro: 'informe empresa (AVIC/AGRO), orderId e tipo (ITEM_FALTANTE, ITEM_TROCADO, DEFEITO ou DEVOLUCAO)' })
   }
   try {
     // clique duplo / pendência igual já aberta para a mesma venda: devolve a que existe
