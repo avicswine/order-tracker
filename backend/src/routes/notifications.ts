@@ -162,6 +162,7 @@ router.post('/batch-enviado', async (req: Request, res: Response) => {
       lastTracking: { not: null },
       nfIssuedAt: { gte: cutoff },
       notifications: { none: { success: true } },
+      tipoEnvio: { not: 'DEVOLUCAO' },   // devolução não avisa o cliente
     },
     select: {
       id: true, orderNumber: true, nfNumber: true,
@@ -202,6 +203,7 @@ router.post('/batch-faturado', async (req: Request, res: Response) => {
       status: 'PENDING',
       nfNumber: { not: null },
       nfIssuedAt: { gte: cutoff },
+      tipoEnvio: { not: 'DEVOLUCAO' },   // devolução não avisa o cliente
     },
     select: {
       id: true, orderNumber: true, nfNumber: true,

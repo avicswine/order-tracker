@@ -23,6 +23,7 @@ router.get('/tracking', publicLimiter, async (req: Request, res: Response) => {
   const orders = await prisma.order.findMany({
     where: {
       recipientCnpj: { contains: raw },
+      tipoEnvio: { not: 'DEVOLUCAO' },   // o portal mostra o que vai ao cliente, não o que volta dele
     },
     include: { carrier: { select: { name: true } } },
     orderBy: { nfIssuedAt: 'desc' },

@@ -52,6 +52,9 @@ export function formatBRL(valor: number | null | undefined) {
   return (valor ?? 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 }
 
+/** devolução sem coleta há mais que isto fica em laranja — o mesmo número de DIAS_DEVOLUCAO_PARADA no backend (routes/orders.ts) */
+export const DIAS_DEVOLUCAO_PARADA = 5
+
 export const STATUS_LABELS: Record<OrderStatus, string> = {
   PENDING: 'Faturado',
   IN_TRANSIT: 'Em Trânsito',

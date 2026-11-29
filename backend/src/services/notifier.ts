@@ -728,6 +728,7 @@ export async function notificarAtrasosTransportadora(): Promise<{ enviados: numb
       estimatedDelivery: { not: null, lte: limiteAtraso },
       nfIssuedAt: { gte: nfMinima },
       carrier: { whatsappResponsavel: { not: null } },
+      tipoEnvio: { not: 'DEVOLUCAO' },   // devolução não gera aviso de atraso à transportadora
     },
     select: {
       id: true, orderNumber: true, nfNumber: true, customerName: true,
