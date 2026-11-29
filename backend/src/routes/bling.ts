@@ -864,6 +864,73 @@ router.get('/debug/find/:numero', async (req: Request, res: Response) => {
   res.json({ error: 'NF não encontrada na paginação', alvo })
 })
 
+// GET /api/bling/debug/naturezas?desde=AAAA-MM-DD — LEITURA: quantas notas de entrada e de saída existem por natureza
+// da operação, por empresa. Serve para o José dizer quais naturezas são conserto/devolução, bonificação ou compra
+// antes de criar os cards de Devoluções e Envios ao cliente. Não grava nada e não devolve nome/CPF de cliente.
+const DIAS_MAX_NATUREZAS = 400 // limita o histórico percorrido (cada página é uma chamada ao Bling)
+const PAUSA_PAGINA_NATUREZAS_MS = 300
+
+router.get('/debug/naturezas', async (req: Request, res: Response) => {
+  const desde = String(req.query.desde ?? '')
+  const dias = (Date.now() - Date.parse(desde)) / 86400000
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(desde) || isNaN(dias) || dias < 0 || dias > DIAS_MAX_NATUREZAS) {
+    return res.status(400).json({ error: `Informe ?desde=AAAA-MM-DD, uma data válida de até ${DIAS_MAX_NATUREZAS} dias atrás` })
+  }
+  const conectadas = Object.keys(COMPANIES).filter((key) => !!tokens[key])
+  const resultado: Record<string, unknown> = {}
+  for (const companyKey of conectadas) {
+    try {
+      resultado[companyKey] = await contarNaturezas(companyKey, desde)
+    } catch (err) {
+      resultado[companyKey] = { error: String(err) }
+    }
+  }
+  res.json(resultado)
+})
+
+type ContagemNatureza = { natureza: string; notas: number; emitidasPorNos: number; deTerceiros: number; semChave: number; exemplos: string[] }
+
+async function contarNaturezas(companyKey: string, desde: string) {
+  // os nomes das naturezas são só um rótulo: se o Bling recusar (ex.: app sem permissão), as contagens saem com o id
+  const nomes = new Map<number, string>()
+  let erroNomes: string | null = null
+  try {
+    for (let pagina = 1; ; pagina++) {
+      const r = (await blingGet(companyKey, `/naturezas-operacoes?pagina=${pagina}&limite=100`)) as { data?: { id: number; descricao: string }[] }
+      for (const n of r.data ?? []) nomes.set(n.id, n.descricao)
+      if ((r.data ?? []).length < 100) break
+    }
+  } catch (err) {
+    erroNomes = `nomes das naturezas indisponíveis: ${String(err)}`
+  }
+  // CNPJ do emitente fica nas posições 7 a 20 da chave de acesso: diz se a nota é nossa ou do cliente/fornecedor
+  const cnpjProprio = COMPANIES[companyKey].cnpj.replace(/\D/g, '')
+  const porTipo: Record<string, ContagemNatureza[]> = {}
+  for (const [tipo, rotulo] of [['0', 'entrada'], ['1', 'saida']] as const) {
+    const grupos = new Map<number, ContagemNatureza>()
+    for (let pagina = 1; ; pagina++) {
+      const r = (await blingGet(companyKey, `/nfe?tipo=${tipo}&pagina=${pagina}&limite=100&dataEmissaoInicial=${desde}`)) as {
+        data?: { numero: string; chaveAcesso?: string; naturezaOperacao?: { id?: number } }[]
+      }
+      for (const nf of r.data ?? []) {
+        const id = nf.naturezaOperacao?.id ?? 0
+        const g = grupos.get(id) ?? { natureza: nomes.get(id) ?? `natureza ${id}`, notas: 0, emitidasPorNos: 0, deTerceiros: 0, semChave: 0, exemplos: [] }
+        g.notas++
+        // sem chave (em digitação, rejeitada): não dá para saber o emitente
+        if (!nf.chaveAcesso) g.semChave++
+        else if (nf.chaveAcesso.slice(6, 20) === cnpjProprio) g.emitidasPorNos++
+        else g.deTerceiros++
+        if (g.exemplos.length < 5) g.exemplos.push(nf.numero)
+        grupos.set(id, g)
+      }
+      if ((r.data ?? []).length < 100) break
+      await new Promise((ok) => setTimeout(ok, PAUSA_PAGINA_NATUREZAS_MS))
+    }
+    porTipo[rotulo] = [...grupos.values()].sort((a, b) => b.notas - a.notas)
+  }
+  return erroNomes ? { ...porTipo, aviso: erroNomes } : porTipo
+}
+
 // GET /api/bling/debug - testa a API do Bling e retorna resposta bruta
 router.get('/debug', async (_req: Request, res: Response) => {
   const connectedCompanies = Object.keys(COMPANIES).filter((key) => !!tokens[key])
