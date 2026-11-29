@@ -1,8 +1,9 @@
 import { Router, Request, Response } from 'express'
 import axios from 'axios'
 import { prisma } from '../lib/prisma'
-import { Prisma, TrackingSystem } from '@prisma/client'
+import { Prisma, TrackingSystem, type TipoEnvio } from '@prisma/client'
 import { notifyFaturado } from '../services/notifier'
+import { classificarNota } from '../services/tipoEnvio'
 
 const router = Router()
 const publicRouter = Router()
@@ -460,7 +461,8 @@ export function marketplaceDaNf(companyKey: string, detail: BlingNFeDetailRespon
 }
 
 // Busca e vincula transportadora de uma NF pelo ID interno do Bling
-async function resolveCarrier(companyKey: string, nfId: number, nfNumero: string): Promise<ResolveCarrierResult | undefined> {
+// `aceitarSemRastreio`: devolução entra no painel mesmo com transportadora sem API (aparece "sem rastreio automático")
+async function resolveCarrier(companyKey: string, nfId: number, nfNumero: string, aceitarSemRastreio = false): Promise<ResolveCarrierResult | undefined> {
   try {
     const detail = (await blingGet(companyKey, `/nfe/${nfId}`)) as BlingNFeDetailResponse
     const transportador = detail?.data?.transporte?.transportador
@@ -484,7 +486,7 @@ async function resolveCarrier(companyKey: string, nfId: number, nfNumero: string
         return undefined
       }
       // Só importa se a transportadora tem API de rastreamento configurada
-      if (existing.trackingSystem === TrackingSystem.NONE) {
+      if (existing.trackingSystem === TrackingSystem.NONE && !aceitarSemRastreio) {
         console.log(`[Bling] NF ${nfNumero}: transportadora "${existing.name}" sem API de rastreamento — ignorada`)
         return undefined
       }
@@ -510,7 +512,7 @@ async function resolveCarrier(companyKey: string, nfId: number, nfNumero: string
         where: { name: transportador.nome },
       })
       if (existingByName) {
-        if (existingByName.trackingSystem === TrackingSystem.NONE) {
+        if (existingByName.trackingSystem === TrackingSystem.NONE && !aceitarSemRastreio) {
           console.log(`[Bling] NF ${nfNumero}: transportadora "${existingByName.name}" sem API de rastreamento — ignorada`)
           return undefined
         }
@@ -521,9 +523,10 @@ async function resolveCarrier(companyKey: string, nfId: number, nfNumero: string
       try {
         // Cria o registro para visibilidade no painel, mas não importa a NF ainda
         // (aguarda configuração do trackingSystem pelo admin)
-        await prisma.carrier.create({
+        const criada = await prisma.carrier.create({
           data: { name: transportador.nome, cnpj: cnpjNormalizado, phone: '' },
         })
+        if (aceitarSemRastreio) return { carrierId: criada.id, linkDanfe, nfKey, mlOrderId, mlCompany }
         console.log(`[Bling] NF ${nfNumero}: transportadora "${transportador.nome}" criada (sem API configurada — NF ignorada)`)
         return undefined
       } catch (createErr: unknown) {
@@ -532,7 +535,7 @@ async function resolveCarrier(companyKey: string, nfId: number, nfNumero: string
           const found = await prisma.carrier.findFirst({
             where: { OR: [{ cnpj: cnpjNormalizado }, { cnpj: cnpjRaw }] },
           })
-          if (found && found.trackingSystem !== TrackingSystem.NONE) return { carrierId: found.id, linkDanfe, nfKey, mlOrderId, mlCompany }
+          if (found && (aceitarSemRastreio || found.trackingSystem !== TrackingSystem.NONE)) return { carrierId: found.id, linkDanfe, nfKey, mlOrderId, mlCompany }
           return undefined
         }
         throw createErr
@@ -557,12 +560,18 @@ interface NfParaPedido {
  * Cria o pedido do Order Tracker a partir de uma NF do Bling — a mesma regra para a importação normal e para a
  * importação pela Frenet. Avisa FATURADO só se a NF foi emitida há até 48h (não dispara aviso retroativo).
  */
+/** tipo do envio do pedido novo; devolução ganha número próprio (AVIC-DEV-…): a nota do cliente pode repetir o
+ *  número de uma venda nossa */
+interface TipoDoPedido { tipoEnvio: TipoEnvio; naturezaOperacao: string | null; cnpjRastreio?: string | null }
+
 async function criarPedidoDaNf(
   company: { name: string; code: string; cnpj: string }, nf: NfParaPedido, resolved: ResolveCarrierResult, nota: string,
+  tipo: TipoDoPedido = { tipoEnvio: 'VENDA', naturezaOperacao: null },
 ) {
+  const devolucao = tipo.tipoEnvio === 'DEVOLUCAO'
   const newOrder = await prisma.order.create({
     data: {
-      orderNumber: `${company.code}-NF-${nf.numero}`,
+      orderNumber: `${company.code}-${devolucao ? 'DEV' : 'NF'}-${nf.numero}`,
       customerName: nf.contato?.nome ?? 'Cliente não informado',
       customerEmail: nf.contato?.email ?? null,
       customerPhone: nf.contato?.telefone?.replace(/\D/g, '') || null,
@@ -578,8 +587,12 @@ async function criarPedidoDaNf(
       // notifier lê para NÃO avisar o comprador fora da plataforma. Antes isso
       // só chegava horas depois, pelo vínculo ME1, e o aviso de faturamento já
       // tinha ido por WhatsApp (cl. 3.b dos Termos do ML)
-      mlOrderId: resolved.mlOrderId,
-      mlCompany: resolved.mlCompany,
+      // devolução não é venda no ML: sem vínculo, nenhuma rotina do ML (envio, nota, mensagem) mexe nela
+      mlOrderId: devolucao ? null : resolved.mlOrderId,
+      mlCompany: devolucao ? null : resolved.mlCompany,
+      tipoEnvio: tipo.tipoEnvio,
+      naturezaOperacao: tipo.naturezaOperacao,
+      cnpjRastreio: tipo.cnpjRastreio ?? null,
       statusHistory: { create: { status: 'PENDING', note: nota } },
     },
   })
@@ -589,7 +602,8 @@ async function criarPedidoDaNf(
   // liberada depois, ou reimportação).
   const emissao = newOrder.nfIssuedAt ? newOrder.nfIssuedAt.getTime() : 0
   const recente = emissao > 0 && (Date.now() - emissao) <= 48 * 60 * 60 * 1000
-  if (recente) {
+  // devolução: o cliente não recebe aviso nenhum (decisão do José, 29/11/2026)
+  if (recente && !devolucao) {
     notifyFaturado({
       id: newOrder.id,
       orderNumber: newOrder.orderNumber,
@@ -670,9 +684,11 @@ export async function runBlingSync(limite?: number, onlyCompany?: string, onProg
 
       // Carrega nfNumbers já existentes para esta empresa em memória (evita N consultas ao banco)
       const existingOrders = await prisma.order.findMany({
-        where: { senderCnpj: company.cnpj },
-        select: { id: true, nfNumber: true, customerPhone: true, recipientCnpj: true },
+        // devoluções têm numeração própria (podem repetir o número de uma venda): ficam fora desta lista
+        where: { senderCnpj: company.cnpj, tipoEnvio: { not: 'DEVOLUCAO' } },
+        select: { id: true, nfNumber: true, customerPhone: true, recipientCnpj: true, tipoEnvio: true, naturezaOperacao: true },
       })
+      const naturezas = await nomesDasNaturezas(companyKey)
       const existingMap = new Map(existingOrders.map(o => [o.nfNumber, o]))
 
       let pagina = 1
@@ -687,6 +703,9 @@ export async function runBlingSync(limite?: number, onlyCompany?: string, onProg
         for (const nf of nfes) {
           if (limite && criados >= limite) break
 
+          const naturezaOperacao = naturezas.get(nf.naturezaOperacao?.id ?? 0) ?? null
+          const tipoEnvio = classificarNota(1, naturezaOperacao)
+
           // Deduplicação por nfNumber em memória (sem consulta ao banco)
           const existing = existingMap.get(String(nf.numero))
 
@@ -697,12 +716,24 @@ export async function runBlingSync(limite?: number, onlyCompany?: string, onProg
             const updates: Record<string, unknown> = {}
             if (phone && !existing.customerPhone) updates.customerPhone = phone
             if (recipientCnpj && !existing.recipientCnpj) updates.recipientCnpj = recipientCnpj
+            // bonificação/outras saídas importadas antes da separação passam para "Envios ao cliente"
+            if (tipoEnvio && naturezaOperacao && (existing.tipoEnvio !== tipoEnvio || existing.naturezaOperacao !== naturezaOperacao)) {
+              updates.tipoEnvio = tipoEnvio
+              updates.naturezaOperacao = naturezaOperacao
+            }
             if (Object.keys(updates).length > 0) {
               await prisma.order.update({ where: { id: existing.id }, data: updates })
             }
             ignorados++
             runningIgnorados++
             onProgress?.({ company: company.name, criados: runningCriados, ignorados: runningIgnorados, currentNf: String(nf.numero) })
+            continue
+          }
+
+          // remessa para conserto que vai ao fabricante: fora do painel (não é envio ao cliente)
+          if (!tipoEnvio) {
+            ignorados++
+            runningIgnorados++
             continue
           }
 
@@ -717,7 +748,7 @@ export async function runBlingSync(limite?: number, onlyCompany?: string, onProg
             continue
           }
 
-          await criarPedidoDaNf(company, nf, resolved, `Importado do Bling (${company.name})`)
+          await criarPedidoDaNf(company, nf, resolved, `Importado do Bling (${company.name})`, { tipoEnvio, naturezaOperacao })
 
           criados++
           runningCriados++
@@ -728,6 +759,10 @@ export async function runBlingSync(limite?: number, onlyCompany?: string, onProg
         pagina++
       }
       console.log(`[Bling] ${company.name}: total ${totalNFs} NFs processadas`)
+
+      const devolucoes = await importarDevolucoes(companyKey, naturezas)
+      criados += devolucoes
+      runningCriados += devolucoes
     } catch (err) {
       console.error(`Erro ao sincronizar ${companyKey}:`, err)
     }
@@ -890,10 +925,12 @@ router.get('/debug/naturezas', async (req: Request, res: Response) => {
 
 type ContagemNatureza = { natureza: string; notas: number; emitidasPorNos: number; deTerceiros: number; semChave: number; exemplos: string[] }
 
-async function contarNaturezas(companyKey: string, desde: string) {
-  // os nomes das naturezas são só um rótulo: se o Bling recusar (ex.: app sem permissão), as contagens saem com o id
+/**
+ * Nome de cada natureza da operação da empresa, pelo id. Se o Bling recusar, devolve vazio e avisa no log: as notas de
+ * saída seguem como venda (como antes) e as de entrada não entram até a próxima rodada.
+ */
+async function nomesDasNaturezas(companyKey: string): Promise<Map<number, string>> {
   const nomes = new Map<number, string>()
-  let erroNomes: string | null = null
   try {
     for (let pagina = 1; ; pagina++) {
       const r = (await blingGet(companyKey, `/naturezas-operacoes?pagina=${pagina}&limite=100`)) as { data?: { id: number; descricao: string }[] }
@@ -901,8 +938,70 @@ async function contarNaturezas(companyKey: string, desde: string) {
       if ((r.data ?? []).length < 100) break
     }
   } catch (err) {
-    erroNomes = `nomes das naturezas indisponíveis: ${String(err)}`
+    console.error(`[Bling] ${companyKey}: nomes das naturezas indisponíveis —`, String(err))
   }
+  return nomes
+}
+
+/** devoluções desde esta data (pedido do José: as que ainda não voltaram desde o começo do ano) */
+const DEVOLUCOES_DESDE = '2026-01-01'
+const DEVOLUCOES_MAX_DIAS = 180
+/** situação da nota no Bling: 5 autorizada, 6 emitida DANFE, 7 registrada */
+const SITUACOES_EMITIDA = [5, 6, 7]
+
+/**
+ * Notas de ENTRADA de devolução (remessa para conserto e devolução de venda com transportadora) viram pedidos do tipo
+ * DEVOLUCAO. A nota pode ser nossa (cliente CPF) ou do cliente (CNPJ) — nesse caso a transportadora é consultada pelo
+ * CNPJ do cliente. Devolução de venda pelo Mercado Envios não entra: resolveCarrier ignora o Mercado Livre.
+ * Devolve quantas criou.
+ */
+async function importarDevolucoes(companyKey: string, naturezas: Map<number, string>): Promise<number> {
+  const company = COMPANIES[companyKey]
+  const cnpjProprio = company.cnpj.replace(/\D/g, '')
+  const limite = new Date(Date.now() - DEVOLUCOES_MAX_DIAS * 86400000).toISOString().slice(0, 10)
+  const desde = limite > DEVOLUCOES_DESDE ? limite : DEVOLUCOES_DESDE
+  const existentes = new Set((await prisma.order.findMany({
+    where: { tipoEnvio: 'DEVOLUCAO', orderNumber: { startsWith: `${company.code}-DEV-` } },
+    select: { orderNumber: true },
+  })).map((o) => o.orderNumber))
+
+  let criados = 0
+  for (let pagina = 1; ; pagina++) {
+    const data = (await blingGet(companyKey, `/nfe?tipo=0&pagina=${pagina}&limite=100&dataEmissaoInicial=${desde}`)) as BlingListResponse
+    const nfes = data?.data ?? []
+    for (const nf of nfes) {
+      const naturezaOperacao = naturezas.get(nf.naturezaOperacao?.id ?? 0) ?? null
+      if (classificarNota(0, naturezaOperacao) !== 'DEVOLUCAO') continue
+      if (existentes.has(`${company.code}-DEV-${nf.numero}`)) continue
+      if (nf.situacao !== undefined && !SITUACOES_EMITIDA.includes(nf.situacao)) continue
+
+      await new Promise((r) => setTimeout(r, 200))
+      const resolved = await resolveCarrier(companyKey, nf.id, String(nf.numero), true)
+      if (!resolved) continue   // sem transportadora (ou Mercado Envios): não há coleta a acompanhar
+
+      // CNPJ do emitente = posições 7 a 20 da chave de acesso
+      const emitente = nf.chaveAcesso?.slice(6, 20) ?? ''
+      const cnpjRastreio = emitente && emitente !== cnpjProprio ? emitente : null
+      try {
+        await criarPedidoDaNf(company, nf, resolved, `Devolução importada do Bling (${naturezaOperacao})`,
+          { tipoEnvio: 'DEVOLUCAO', naturezaOperacao, cnpjRastreio })
+        existentes.add(`${company.code}-DEV-${nf.numero}`)
+        criados++
+      } catch (err) {
+        // outra rodada criou a mesma devolução agora há pouco (número único)
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') continue
+        throw err
+      }
+    }
+    if (nfes.length < 100) break
+  }
+  if (criados > 0) console.log(`[Bling] ${company.name}: ${criados} devolução(ões) nova(s)`)
+  return criados
+}
+
+async function contarNaturezas(companyKey: string, desde: string) {
+  const nomes = await nomesDasNaturezas(companyKey)
+  const erroNomes = nomes.size === 0 ? 'nomes das naturezas indisponíveis (veja o log)' : null
   // CNPJ do emitente fica nas posições 7 a 20 da chave de acesso: diz se a nota é nossa ou do cliente/fornecedor
   const cnpjProprio = COMPANIES[companyKey].cnpj.replace(/\D/g, '')
   const porTipo: Record<string, ContagemNatureza[]> = {}
@@ -1332,6 +1431,8 @@ interface BlingNFe {
   contato?: { nome?: string; email?: string; telefone?: string; numeroDocumento?: string }
   destinatario?: { numeroDocumento?: string; nome?: string }
   transportador?: { nome?: string; cpfCnpj?: string }
+  naturezaOperacao?: { id?: number }
+  situacao?: number
 }
 
 interface BlingListResponse {
