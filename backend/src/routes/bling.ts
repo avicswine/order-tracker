@@ -700,7 +700,8 @@ export async function runBlingSync(limite?: number, onlyCompany?: string, onProg
   }
 
   // reclamações do ML sem o CPF/CNPJ do cliente: completa antes, para as notas de devolução desta rodada se ligarem
-  await completarDocumentoDasPendencias(documentoDoClienteNaNf).catch((err) => console.error('[Pendencias] Erro ao completar documentos:', err))
+  // String(err): o erro do axios traz o token do Bling no cabeçalho — não vai para o log
+  await completarDocumentoDasPendencias(documentoDoClienteNaNf).catch((err) => console.error('[Pendencias] Erro ao completar documentos:', String(err)))
 
   const results: Record<string, { criados: number; ignorados: number }> = {}
   let runningCriados = 0
