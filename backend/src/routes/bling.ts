@@ -4,6 +4,7 @@ import { prisma } from '../lib/prisma'
 import { Prisma, TrackingSystem, type TipoEnvio } from '@prisma/client'
 import { notifyFaturado } from '../services/notifier'
 import { classificarNota } from '../services/tipoEnvio'
+import { ligarNotaAPendencia } from '../services/pendenciaEnvios'
 
 const router = Router()
 const publicRouter = Router()
@@ -632,6 +633,10 @@ async function criarPedidoDaNf(
       linkDanfe: resolved.linkDanfe,
       nfIssuedAt: newOrder.nfIssuedAt,
     }).catch(err => console.error(`[Notifier] Erro ao notificar FATURADO ${newOrder.orderNumber}:`, err))
+  }
+  // nota de conserto/bonificação/devolução: liga à pendência aberta do cliente (se houver)
+  if (newOrder.tipoEnvio !== 'VENDA') {
+    await ligarNotaAPendencia(newOrder).catch((err) => console.error(`[Pendencias] Erro ao ligar ${newOrder.orderNumber}:`, err))
   }
   return newOrder
 }

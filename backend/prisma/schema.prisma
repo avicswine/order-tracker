@@ -76,17 +76,22 @@ model Order {
   // CNPJ para consultar a transportadora quando a nota foi emitida pelo cliente (remessa para conserto de cliente CNPJ):
   // a transportadora conhece a nota pelo emitente, não pela AVIC/AGRO/EQUI
   cnpjRastreio      String?
+  // pendência de pós-venda que esta nota atende (remessa para conserto, retorno, bonificação…): ligada sozinha pelo
+  // CPF/CNPJ do cliente (services/pendenciaEnvios.ts) ou à mão na tela Pendências
+  pendenciaId       String?
+  pendencia         Pendencia?    @relation("EnviosDaPendencia", fields: [pendenciaId], references: [id], onDelete: SetNull)
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
   statusHistory     StatusHistory[]
   notifications     OrderNotification[]
-  pendencias        Pendencia[]
+  pendencias        Pendencia[]   @relation("VendaDaPendencia")
 
   @@index([status])
   @@index([nfNumber])
   @@index([estimatedDelivery, status])
   @@index([mlShipmentId])
   @@index([tipoEnvio, status])
+  @@index([pendenciaId])
   @@map("orders")
 }
 
@@ -308,7 +313,7 @@ enum SeparacaoEventoTipo {
 model Pendencia {
   id           String           @id @default(cuid())
   orderId      String?
-  order        Order?           @relation(fields: [orderId], references: [id])
+  order        Order?           @relation("VendaDaPendencia", fields: [orderId], references: [id])
   nfNumber     String?          // NF digitada (quando não há pedido vinculado)
   customerName String
   senderCnpj   String?          // empresa (AVIC/AGRO/EQUI)
@@ -320,6 +325,10 @@ model Pendencia {
   mlClaimId    String?          @unique // id da reclamação no Mercado Livre (dedup)
   mlOrderId    String?          // id da venda no ML
   mlDueDate    DateTime?        // prazo máximo para responder ao ML
+  mlPackId     String?          // carrinho da venda no ML (pendência aberta pelo cmvsync)
+  // CPF/CNPJ do cliente (só dígitos): liga sozinha a nota de conserto/bonificação emitida depois para ele
+  clienteDocumento String?
+  envios       Order[]          @relation("EnviosDaPendencia")
   resolvedAt   DateTime?
   createdAt    DateTime         @default(now())
   updatedAt    DateTime         @updatedAt
@@ -327,6 +336,7 @@ model Pendencia {
 
   @@index([status])
   @@index([senderCnpj, status])
+  @@index([clienteDocumento, status])
   @@map("pendencias")
 }
 
