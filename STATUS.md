@@ -13,7 +13,8 @@ retrabalho e custo.
 ## Sessão 23–24/11/2026 (PRs #35 a #43, tudo em produção)
 
 - **#35 Link do rastreio na mensagem de despacho do ML** (decisão do José: é o nosso próprio rastreio). Texto em
-  `RASTREIO_ML` (`backend/src/services/notifier.ts`), mesmo endereço do WhatsApp/e-mail (`PORTAL_URL`).
+  `rastreioMl` (`backend/src/services/notifier.ts`), mesmo endereço do WhatsApp/e-mail (`linkDoPortal`, em
+  `backend/src/services/portal.ts`: AVIC e EQUI → `PORTAL_URL_AVIC`, AGRO → `PORTAL_URL_AGRO`).
 - **#36/#38 Dica do cálculo do DIFAL fora da tela:** causa era a animação de entrada com `both` deixando `transform`
   preso (vira bloco de referência para `position: fixed`); agora `backwards` (`componentes.css`).
 - **#37 Estados com cobrança:** + BA, MS, MT, SE (`UFS_COM_COBRANCA` em `guias.ts`).
@@ -689,7 +690,11 @@ Resultado do `review-dates.mjs`:
 |---|---|
 | `RESEND_API_KEY` | re_xxxx... |
 | `EMAIL_FROM` | no-reply@avicswine.com.br |
-| `PORTAL_URL` | https://order-tracker-production-4189.up.railway.app/portal/ |
+| `PORTAL_URL_AVIC` | https://rastreio.avicswine.com.br/portal/ (também vale para a EQUI) |
+| `PORTAL_URL_AGRO` | https://rastreio.agrogranja.com.br/portal/ |
+
+Sem essas duas, os links usam https://order-tracker-production-4189.up.railway.app/portal/. Só criar depois que o HTTPS
+dos domínios `rastreio.*` estiver ativo no Railway.
 
 ### Senha admin
 - `admin@avicswine.com.br` tem senha `temp_diag_2026` (alterada para diagnóstico) — redefinir
