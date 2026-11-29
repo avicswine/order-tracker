@@ -407,7 +407,7 @@ export async function blingGet(companyKey: string, path: string, retries = 5): P
 }
 
 interface ResolveCarrierResult {
-  /** null só na remessa para conserto sem transportadora na nota (aparece como "A definir") */
+  /** null: a nota foi lida e veio SEM transportador (só no modo devolução — ver resolveCarrier) */
   carrierId: string | null
   linkDanfe: string | null
   nfKey: string | null
@@ -470,7 +470,10 @@ async function resolveCarrier(companyKey: string, nfId: number, nfNumero: string
     const linkDanfe = detail?.data?.linkDanfe ?? null
     const nfKey = detail?.data?.chaveAcesso ?? null
     const { mlOrderId, mlCompany } = marketplaceDaNf(companyKey, detail, nfNumero)
-    if (!transportador?.numeroDocumento) return undefined
+    if (!transportador?.numeroDocumento) {
+      // devolução: a nota foi lida e não tem transportador — quem decide se ela entra é importarDevolucoes
+      return aceitarSemRastreio ? { carrierId: null, linkDanfe, nfKey, mlOrderId, mlCompany } : undefined
+    }
     // devolução pelo Mercado Envios volta sozinha pelo ML (sem coleta): o nome pode vir como "Mercado Envios" ou
     // com a razão social do ML (EBAZAR.COM.BR LTDA, CNPJ do intermediador das vendas do ML)
     if (aceitarSemRastreio && (/mercado|ebazar/i.test(transportador.nome ?? '')
@@ -1009,14 +1012,13 @@ async function importarDevolucoes(companyKey: string, naturezas: Map<number, str
       if (avaliadaEm && Date.now() - avaliadaEm < DEVOLUCAO_REAVALIAR_MS) continue
 
       await new Promise((r) => setTimeout(r, 200))
-      let resolved = await resolveCarrier(companyKey, nf.id, String(nf.numero), true)
-      // remessa para conserto é sempre produto voltando, mesmo sem transportadora na nota (ex.: etiqueta reversa dos
-      // Correios — NF 13238, José 29/11/2026): entra com transportadora "A definir". Devolução de venda sem
-      // transportadora continua fora: é a automática do Mercado Livre, sem coleta
-      if (!resolved && /CONSERTO/i.test(naturezaOperacao ?? '')) {
-        resolved = { carrierId: null, linkDanfe: null, nfKey: nf.chaveAcesso ?? null, mlOrderId: null, mlCompany: null }
-      }
-      if (!resolved) {
+      const resolved = await resolveCarrier(companyKey, nf.id, String(nf.numero), true)
+      // nota lida sem transportador: remessa para conserto entra com transportadora "A definir" (é sempre produto
+      // voltando — ex.: etiqueta reversa dos Correios, NF 13238, José 29/11/2026); devolução de venda sem
+      // transportadora fica fora (é a automática do Mercado Livre, sem coleta).
+      // undefined = Mercado Envios, bloqueada ou erro ao ler a nota: não entra (erro tenta de novo depois)
+      const semTransportadoraForaDoPainel = resolved?.carrierId === null && !/CONSERTO/i.test(naturezaOperacao ?? '')
+      if (!resolved || semTransportadoraForaDoPainel) {
         devolucaoAvaliadaEm.set(nf.id, Date.now())
         continue
       }
