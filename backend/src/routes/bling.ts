@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express'
 import axios from 'axios'
 import { prisma } from '../lib/prisma'
-import { TrackingSystem } from '@prisma/client'
+import { Prisma, TrackingSystem } from '@prisma/client'
 import { notifyFaturado } from '../services/notifier'
 
 const router = Router()
@@ -613,16 +613,28 @@ async function criarPedidoDaNf(
 export async function importarNfPelaFrenet(companyKey: string, nfId: number, carrierId: string): Promise<{ id: string; orderNumber: string; nfIssuedAt: Date | null } | null> {
   const company = COMPANIES[companyKey]
   if (!company) return null
-  const det = (await blingGet(companyKey, `/nfe/${nfId}`)) as { data?: NfParaPedido & { valorNota?: number; linkDanfe?: string; chaveAcesso?: string; intermediador?: { cnpj?: string }; numeroPedidoLoja?: string | number } }
+  const det = (await blingGet(companyKey, `/nfe/${nfId}`)) as { data?: NfParaPedido & { valorNota?: number; linkDanfe?: string; chaveAcesso?: string; situacao?: number; tipo?: number; intermediador?: { cnpj?: string }; numeroPedidoLoja?: string | number } }
   const nf = det?.data
   if (!nf?.numero) return null
+  // só NF de saída emitida (situação 5, 6 ou 7, tipo 1 — mesma regra do DIFAL, difal/importar.ts): cancelada,
+  // rejeitada ou denegada não vira pedido (nem aviso de FATURADO ao cliente)
+  if (nf.tipo !== undefined && nf.tipo !== 1) return null
+  if (nf.situacao !== undefined && ![5, 6, 7].includes(nf.situacao)) return null
   const existente = await prisma.order.findUnique({ where: { orderNumber: `${company.code}-NF-${nf.numero}` }, select: { id: true, orderNumber: true, nfIssuedAt: true } })
   if (existente) return existente
   const { mlOrderId, mlCompany } = marketplaceDaNf(companyKey, det as BlingNFeDetailResponse, String(nf.numero))
-  const criado = await criarPedidoDaNf(company, { ...nf, valor: nf.valorNota },
-    { carrierId, linkDanfe: nf.linkDanfe ?? null, nfKey: nf.chaveAcesso ?? null, mlOrderId, mlCompany },
-    `Importado pela Frenet: envio com etiqueta, transportador da nota fora do rastreio (${company.name})`)
-  return { id: criado.id, orderNumber: criado.orderNumber, nfIssuedAt: criado.nfIssuedAt }
+  try {
+    const criado = await criarPedidoDaNf(company, { ...nf, valor: nf.valorNota },
+      { carrierId, linkDanfe: nf.linkDanfe ?? null, nfKey: nf.chaveAcesso ?? null, mlOrderId, mlCompany },
+      `Importado pela Frenet: envio com etiqueta, transportador da nota fora do rastreio (${company.name})`)
+    return { id: criado.id, orderNumber: criado.orderNumber, nfIssuedAt: criado.nfIssuedAt }
+  } catch (err) {
+    // a importação normal criou o mesmo pedido agora há pouco (orderNumber único): usa o que existe
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+      return prisma.order.findUnique({ where: { orderNumber: `${company.code}-NF-${nf.numero}` }, select: { id: true, orderNumber: true, nfIssuedAt: true } })
+    }
+    throw err
+  }
 }
 
 // POST /api/bling/sync - importa NFs de todas as empresas conectadas

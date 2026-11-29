@@ -66,7 +66,7 @@ async function nfDoPedido(chaveBling: string, idPedido: number, numeroEsperado: 
  * (J&T para JTE_*; a Frenet/Correios — LITHIUM SOFTWARE — para os códigos dos Correios). null se nenhuma está marcada.
  */
 async function transportadoraFrenet(servico: string): Promise<string | null> {
-  const marcadas = await prisma.carrier.findMany({ where: { trackingSystem: 'FRENET' }, select: { id: true, name: true } })
+  const marcadas = await prisma.carrier.findMany({ where: { trackingSystem: 'FRENET' }, select: { id: true, name: true }, orderBy: { name: 'asc' } })
   const preferida = servico.startsWith('JTE')
     ? marcadas.find((c) => /J\s*&\s*T/i.test(c.name))
     : marcadas.find((c) => /LITHIUM|CORREIO/i.test(c.name))
