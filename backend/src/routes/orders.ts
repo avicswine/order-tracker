@@ -58,6 +58,8 @@ router.get(
 
     if (req.query.search) {
       const search = req.query.search as string
+      // a busca acha o pedido em qualquer tipo (venda, devolução, envio ao cliente), salvo se um card estiver escolhido
+      if (!req.query.tipoEnvio) delete where.tipoEnvio
       where.OR = [
         { orderNumber: { contains: search, mode: 'insensitive' } },
         { customerName: { contains: search, mode: 'insensitive' } },
@@ -103,6 +105,8 @@ router.get(
     if (devolucoes) {
       delete where.nfIssuedAt
       delete where.shippedAt
+      // como o número do card: só as que ainda não chegaram (as recebidas aparecem escolhendo o status "Entregue")
+      if (!where.status) where.status = { in: [OrderStatus.PENDING, OrderStatus.IN_TRANSIT] }
     }
     // devolução parada: ainda sem coleta (nenhum evento) há mais de DIAS_DEVOLUCAO_PARADA dias
     if (devolucoes && String(req.query.parada) === 'true') {
