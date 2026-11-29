@@ -51,6 +51,14 @@ app.use(rateLimit({
   message: { error: 'Muitas requisições. Tente novamente em 1 minuto.' },
 }))
 
+// Domínios dos clientes (rastreio.avicswine.com.br, rastreio.agrogranja.com.br): só o portal de rastreio.
+// Qualquer outra página nesses endereços vai para /portal/ — o painel fica no endereço do Railway.
+app.use((req, res, next) => {
+  if (!req.hostname.startsWith('rastreio.')) return next()
+  if (req.path.startsWith('/portal') || req.path.startsWith('/api/public') || req.path === '/api/health') return next()
+  res.redirect(302, '/portal/')
+})
+
 // Em produção serve o frontend buildado — sem CORS necessário
 if (isProd) {
   const frontendDist = path.join(__dirname, '../../frontend/dist')
