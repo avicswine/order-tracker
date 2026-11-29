@@ -196,12 +196,28 @@ async function saveNotification(
   }
 }
 
+/**
+ * Nome da transportadora como o cliente reconhece. Nas enviadas pela Frenet, o nome da nota pode ser o da própria
+ * Frenet (LITHIUM SOFTWARE LTDA): o serviço diz quem leva (JTE_* = J&T; código numérico = Correios).
+ * Nas demais, o nome cadastrado sem "LTDA", "S/A", "EIRELI", "ME".
+ */
+export function nomeTransportadoraCliente(nome: string | null | undefined, servicoFrenet?: string | null): string | null {
+  if (servicoFrenet?.startsWith('JTE')) return 'J&T Express'
+  if (servicoFrenet && /^\d/.test(servicoFrenet)) return 'Correios'
+  if (!nome) return null
+  // a própria Frenet (LITHIUM SOFTWARE) não é quem entrega: sem o serviço, melhor não dizer o nome
+  if (/LITHIUM/i.test(nome)) return null
+  const limpo = nome.replace(/\bS\.\s?A\.?(?=\s|$)/gi, '').replace(/\b(LTDA|S\/?A|EIRELI|ME|EPP)\b\.?/gi, '').replace(/[\s.,-]+$/, '').replace(/\s{2,}/g, ' ').trim()
+  return limpo || null
+}
+
 function buildWhatsAppMessage(order: {
   orderNumber: string
   nfNumber: string | null
   customerName: string
   estimatedDelivery: Date | null
   lastTracking: string | null
+  transportadora?: string | null
 }, isFirstToday: boolean, isFirstEver: boolean): string {
   const evento = formatTrackingText(order.lastTracking ?? '')
   const previsao = order.estimatedDelivery ? formatDate(order.estimatedDelivery) : null
@@ -217,7 +233,8 @@ function buildWhatsAppMessage(order: {
     // Primeiro evento de rastreio = CT-e emitido = ENVIADO
     // Texto 100% nosso (não expõe o evento técnico cru da transportadora)
     let body = `*ENVIADO* 🚚\nOlá, ${order.customerName.split(' ')[0]}! Seu pedido foi despachado e já está a caminho. 📦`
-    if (previsao) body += `\n\n📅 Previsão de entrega: ${previsao}.`
+    if (order.transportadora) body += `\n\n🚛 Transportadora: ${order.transportadora}`
+    if (previsao) body += `${order.transportadora ? '\n' : '\n\n'}📅 Previsão de entrega: ${previsao}.`
     body += rodape
     return body
   }
@@ -236,6 +253,7 @@ function buildEmailHtml(order: {
   senderCnpj: string | null
   estimatedDelivery: Date | null
   lastTracking: string | null
+  transportadora?: string | null
 }, isFirstEver: boolean): string {
   const nf = order.nfNumber ? String(parseInt(order.nfNumber, 10)) : order.orderNumber
   const evento = formatTrackingText(order.lastTracking ?? '')
@@ -255,6 +273,7 @@ function buildEmailHtml(order: {
     ? `<p>Sua encomenda chegou ao destino.</p>
   <p>Esperamos que tudo esteja conforme o pedido. Qualquer dúvida, estamos à disposição.</p>`
     : `<p>Seu pedido <strong>NF ${nf}</strong> foi despachado e já está a caminho. 📦</p>
+  ${order.transportadora && isFirstEver ? `<p>🚛 <strong>Transportadora:</strong> ${order.transportadora}</p>` : ''}
   ${previsao && isFirstEver ? `<p>📅 <strong>Previsão de entrega:</strong> ${previsao}</p>` : ''}
   <p>Para acompanhar o rastreio:<br>
     <a href="${PORTAL_URL}" style="color:#1d4ed8">${PORTAL_URL}</a><br>
@@ -414,6 +433,13 @@ export async function notifyOrderUpdate(order: {
   estimatedDelivery: Date | null
   lastTracking: string | null
   lastTrackingAt: Date | null
+  /** nome para o cliente (nomeTransportadoraCliente) */
+  transportadora?: string | null
+  /**
+   * o ENVIADO ainda é notícia: é o primeiro rastreio do pedido ou a nota tem até 3 dias. Sem isso (pedido antigo
+   * em trânsito, reenvio manual), o primeiro aviso de rastreio não sai — chegaria atrasado ao cliente.
+   */
+  envioRecente?: boolean
 }): Promise<void> {
   if (!order.lastTracking) return
 
@@ -421,11 +447,17 @@ export async function notifyOrderUpdate(order: {
   if (await alreadyNotified(order.id, eventHash)) return
 
   const alreadySentToday = await sentToday(order.id)
-  const anyPrior = await prisma.orderNotification.count({ where: { orderId: order.id, success: true } })
+  // O FATURADO não conta como aviso de rastreio: sem isso, toda nota que recebia FATURADO perdia o ENVIADO
+  // (só chegavam "saiu para entrega" e "entregue" — achado pelo José em 29/11/2026)
+  const anyPrior = await prisma.orderNotification.count({
+    where: { orderId: order.id, success: true, NOT: { eventHash: hashEvent(order.id, 'FATURADO') } },
+  })
   const isFirstEver = anyPrior === 0
+  // contando o FATURADO: quem já recebeu algum aviso continua recebendo o ENTREGUE (como antes)
+  const nenhumAviso = isFirstEver && (await prisma.orderNotification.count({ where: { orderId: order.id, success: true } })) === 0
 
   // Pedido já entregue na primeira detecção → não notifica
-  if (isFirstEver && isDeliveryEvent(order.lastTracking)) {
+  if (nenhumAviso && isDeliveryEvent(order.lastTracking)) {
     console.log(`[Notifier] ℹ️ ${order.orderNumber}: já entregue na primeira detecção — ignorado`)
     return
   }
@@ -439,6 +471,13 @@ export async function notifyOrderUpdate(order: {
 
   // Só notifica ENVIADO (primeiro evento) e ENTREGUE — intermediários são ignorados
   const delivered = isDeliveryEvent(order.lastTracking)
+  // ENVIADO de pedido antigo (em trânsito há dias, FATURADO antes da correção de 29/11/2026): registra sem avisar,
+  // e o pedido segue a regra normal (só saiu para entrega e entregue)
+  if (isFirstEver && !delivered && !order.envioRecente) {
+    await registrarSemAviso(order.id, order.lastTracking)
+    console.log(`[Notifier] ℹ️ ${order.orderNumber}: ENVIADO não enviado (pedido antigo — chegaria atrasado)`)
+    return
+  }
   if (!isFirstEver && !delivered) {
     console.log(`[Notifier] ℹ️ ${order.orderNumber}: evento intermediário — ignorado`)
     return
@@ -460,6 +499,7 @@ export async function notifyOrderUpdate(order: {
   const mlMessage = delivered
     ? undefined
     : `Olá, ${primeiroNome}! Seu pedido foi despachado e já está a caminho. 📦`
+      + (order.transportadora ? ` Transportadora: ${order.transportadora}.` : '')
       + (previsao ? ` Previsão de entrega: ${previsao}.` : '')
       + RASTREIO_ML
 
