@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import type { Order } from '../../types'
 import { StatusBadge } from '../ui/Badge'
 import { formatDate, SENDER_COMPANIES, getTrackingUrl, DIAS_DEVOLUCAO_PARADA } from '../../lib/utils'
@@ -19,7 +19,34 @@ interface Props {
 }
 
 export function OrderTable({ orders, isLoading, onViewDetails, meta, onPageChange, sortBy, sortOrder, onSortChange, onAbrirPendencia }: Props) {
-  const [menuAberto, setMenuAberto] = useState<string | null>(null)
+  // menu ⋮: fica "fixo" na tela (a caixa da tabela tem rolagem e cortaria o menu nas últimas linhas)
+  const [menu, setMenu] = useState<{ order: Order; x: number; y: number } | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!menu) return
+    const fechar = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key !== 'Escape') return
+      if (e.type === 'mousedown' && menuRef.current?.contains(e.target as Node)) return
+      setMenu(null)
+    }
+    document.addEventListener('mousedown', fechar)
+    document.addEventListener('keydown', fechar)
+    window.addEventListener('scroll', fechar, true)
+    return () => {
+      document.removeEventListener('mousedown', fechar)
+      document.removeEventListener('keydown', fechar)
+      window.removeEventListener('scroll', fechar, true)
+    }
+  }, [menu])
+
+  function abrirMenu(order: Order, botao: HTMLElement) {
+    if (menu?.order.id === order.id) { setMenu(null); return }
+    const r = botao.getBoundingClientRect()
+    const ALTURA_MENU = 48
+    // perto do pé da tela, abre para cima
+    const y = r.bottom + ALTURA_MENU + 8 > window.innerHeight ? r.top - ALTURA_MENU - 4 : r.bottom + 4
+    setMenu({ order, x: window.innerWidth - r.right, y })
+  }
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [copiedCnpjId, setCopiedCnpjId] = useState<string | null>(null)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -228,32 +255,35 @@ export function OrderTable({ orders, isLoading, onViewDetails, meta, onPageChang
                     ) : null
                   })()}
                   {onAbrirPendencia && (
-                    <span className="relative ml-1 inline-block">
-                      <button
-                        className="btn-ghost btn-sm px-2"
-                        title="Mais opções"
-                        aria-label="Mais opções"
-                        onClick={() => setMenuAberto((m) => (m === order.id ? null : order.id))}
-                      >
-                        ⋮
-                      </button>
-                      {menuAberto === order.id && (
-                        <div className="absolute right-0 z-20 mt-1 w-44 rounded-lg border border-slate-200 bg-white py-1 text-left shadow-lg">
-                          <button
-                            className="block w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
-                            onClick={() => { setMenuAberto(null); onAbrirPendencia(order) }}
-                          >
-                            🛠 Abrir pendência
-                          </button>
-                        </div>
-                      )}
-                    </span>
+                    <button
+                      className="btn-ghost btn-sm ml-1 px-2"
+                      title="Mais opções"
+                      aria-label="Mais opções"
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => abrirMenu(order, e.currentTarget)}
+                    >
+                      ⋮
+                    </button>
                   )}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
+        {menu && onAbrirPendencia && (
+          <div
+            ref={menuRef}
+            className="fixed z-50 w-44 rounded-lg border border-slate-200 bg-white py-1 text-left shadow-lg"
+            style={{ top: menu.y, right: menu.x }}
+          >
+            <button
+              className="block w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+              onClick={() => { const o = menu.order; setMenu(null); onAbrirPendencia(o) }}
+            >
+              🛠 Abrir pendência
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Pagination */}
