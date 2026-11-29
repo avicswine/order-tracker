@@ -1104,7 +1104,7 @@ router.post('/enrich', async (_req: Request, res: Response) => {
 
   // Pedidos sem transportadora que têm número de NF
   const ordersWithoutCarrier = await prisma.order.findMany({
-    where: { carrierId: null, nfNumber: { not: null } },
+    where: { carrierId: null, nfNumber: { not: null }, tipoEnvio: { not: 'DEVOLUCAO' as const }, },
     select: { id: true, nfNumber: true, senderCnpj: true },
   })
 
@@ -1174,7 +1174,7 @@ router.post('/backfill-nf-values', async (_req: Request, res: Response) => {
   }
 
   const ordersToFill = await prisma.order.findMany({
-    where: { OR: [{ nfValue: null }, { nfIssuedAt: null }], nfNumber: { not: null } },
+    where: { OR: [{ nfValue: null }, { nfIssuedAt: null }], nfNumber: { not: null }, tipoEnvio: { not: 'DEVOLUCAO' as const }, },
     select: { id: true, nfNumber: true, senderCnpj: true },
   })
 
@@ -1270,6 +1270,7 @@ router.post('/backfill-nfkey', async (req: Request, res: Response) => {
   const orders = await prisma.order.findMany({
     where: {
       nfKey: null,
+      tipoEnvio: { not: 'DEVOLUCAO' },
       nfNumber: { not: null },
       senderCnpj: { not: null },
       ...(carrierName ? { carrier: { name: { contains: carrierName, mode: 'insensitive' } } } : {}),
@@ -1328,7 +1329,7 @@ router.post('/backfill-link-danfe', async (req: Request, res: Response) => {
   const orderNumber = (req.body as { orderNumber?: string }).orderNumber
   const where = orderNumber
     ? { orderNumber }
-    : { linkDanfe: null, nfNumber: { not: null }, senderCnpj: { not: null } }
+    : { linkDanfe: null, nfNumber: { not: null }, senderCnpj: { not: null }, tipoEnvio: { not: 'DEVOLUCAO' as const }, }
 
   const orders = await prisma.order.findMany({
     where, select: { id: true, nfNumber: true, senderCnpj: true, orderNumber: true },
@@ -1391,7 +1392,7 @@ router.post('/backfill-recipient-cnpj', async (_req: Request, res: Response) => 
   }
 
   const ordersToFill = await prisma.order.findMany({
-    where: { recipientCnpj: null, nfNumber: { not: null } },
+    where: { recipientCnpj: null, nfNumber: { not: null }, tipoEnvio: { not: 'DEVOLUCAO' as const }, },
     select: { id: true, nfNumber: true, senderCnpj: true },
   })
 
@@ -1526,6 +1527,7 @@ router.post('/mark-old-pending-delivered', async (req: Request, res: Response) =
       status: 'PENDING',
       lastTracking: null,
       shippedAt: null,
+      tipoEnvio: { not: 'DEVOLUCAO' },
       nfIssuedAt: { lt: cutoff },
     },
     select: { id: true, orderNumber: true, nfIssuedAt: true },
