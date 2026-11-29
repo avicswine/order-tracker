@@ -73,11 +73,15 @@ export async function ligarNotaAPendencia(order: {
   const tipos = tiposDePendenciaDaNota(order.tipoEnvio, order.naturezaOperacao)
   const documento = digitos(order.recipientCnpj)
   if (tipos.length === 0 || !documento || !order.senderCnpj) return
-  const pendencia = await prisma.pendencia.findFirst({
-    where: { status: { not: 'RESOLVIDA' }, clienteDocumento: documento, senderCnpj: digitos(order.senderCnpj), tipo: { in: tipos } },
-    orderBy: { createdAt: 'asc' },
-    select: { id: true, tipo: true },
-  })
+  const doCliente = { status: { not: 'RESOLVIDA' as const }, clienteDocumento: documento, senderCnpj: digitos(order.senderCnpj) }
+  // a pendência aberta pela equipe (cmvsync, ⋮ ou tela) vem antes da reclamação do ML: a reclamação costuma ser a mais
+  // antiga (guarda a data de abertura no ML) e "roubaria" a nota da pendência que acompanha o caso
+  const daEquipe = tipos.filter((t) => t !== 'RECLAMACAO_ML')
+  const pendencia = (daEquipe.length ? await prisma.pendencia.findFirst({
+    where: { ...doCliente, tipo: { in: daEquipe } }, orderBy: { createdAt: 'asc' }, select: { id: true, tipo: true },
+  }) : null) ?? (tipos.includes('RECLAMACAO_ML') ? await prisma.pendencia.findFirst({
+    where: { ...doCliente, tipo: 'RECLAMACAO_ML' }, orderBy: { createdAt: 'asc' }, select: { id: true, tipo: true },
+  }) : null)
   if (!pendencia) return
   await prisma.order.update({ where: { id: order.id }, data: { pendenciaId: pendencia.id } })
   console.log(`[Pendencias] ${order.orderNumber} ligada à pendência ${pendencia.id} (${pendencia.tipo})`)
