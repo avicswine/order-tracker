@@ -867,9 +867,15 @@ router.get('/debug/find/:numero', async (req: Request, res: Response) => {
 // GET /api/bling/debug/naturezas?desde=AAAA-MM-DD — LEITURA: quantas notas de entrada e de saída existem por natureza
 // da operação, por empresa. Serve para o José dizer quais naturezas são conserto/devolução, bonificação ou compra
 // antes de criar os cards de Devoluções e Envios ao cliente. Não grava nada e não devolve nome/CPF de cliente.
+const DIAS_MAX_NATUREZAS = 400 // limita o histórico percorrido (cada página é uma chamada ao Bling)
+const PAUSA_PAGINA_NATUREZAS_MS = 300
+
 router.get('/debug/naturezas', async (req: Request, res: Response) => {
   const desde = String(req.query.desde ?? '')
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(desde)) return res.status(400).json({ error: 'Informe ?desde=AAAA-MM-DD' })
+  const dias = (Date.now() - Date.parse(desde)) / 86400000
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(desde) || isNaN(dias) || dias < 0 || dias > DIAS_MAX_NATUREZAS) {
+    return res.status(400).json({ error: `Informe ?desde=AAAA-MM-DD, uma data válida de até ${DIAS_MAX_NATUREZAS} dias atrás` })
+  }
   const conectadas = Object.keys(COMPANIES).filter((key) => !!tokens[key])
   const resultado: Record<string, unknown> = {}
   for (const companyKey of conectadas) {
@@ -910,6 +916,7 @@ async function contarNaturezas(companyKey: string, desde: string) {
         grupos.set(id, g)
       }
       if ((r.data ?? []).length < 100) break
+      await new Promise((ok) => setTimeout(ok, PAUSA_PAGINA_NATUREZAS_MS))
     }
     porTipo[rotulo] = [...grupos.values()].sort((a, b) => b.notas - a.notas)
   }
