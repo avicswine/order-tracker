@@ -3,6 +3,16 @@ import { body, query, validationResult } from 'express-validator'
 import { prisma } from '../lib/prisma'
 import { PendenciaTipo, PendenciaStatus, PendenciaOrigem, Prisma } from '@prisma/client'
 import { buscarNfNoBling, listarEmpresasBling, blingGet } from './bling'
+import { ligarNotasRecentes, situacaoDaPendencia } from '../services/pendenciaEnvios'
+
+/** notas ligadas à pendência (conserto, bonificação…), como a tela mostra */
+const ENVIOS_DA_PENDENCIA = {
+  select: {
+    id: true, orderNumber: true, nfNumber: true, status: true, tipoEnvio: true, naturezaOperacao: true,
+    nfIssuedAt: true, lastTracking: true, carrier: { select: { name: true } },
+  },
+  orderBy: { nfIssuedAt: 'asc' as const },
+}
 
 const router = Router()
 
@@ -58,9 +68,10 @@ router.get(
             },
           },
           notas: { orderBy: { createdAt: 'desc' } },
+          envios: ENVIOS_DA_PENDENCIA,
         },
       })
-      res.json(pendencias)
+      res.json(pendencias.map((p) => ({ ...p, situacao: situacaoDaPendencia(p) })))
     } catch {
       res.status(500).json({ error: 'Falha ao buscar pendências' })
     }
@@ -83,7 +94,7 @@ router.get('/lookup-nf/:nf', async (req: Request, res: Response) => {
         ...(companyCnpj && { senderCnpj: companyCnpj }),
       },
       select: {
-        id: true, orderNumber: true, nfNumber: true, customerName: true, senderCnpj: true,
+        id: true, orderNumber: true, nfNumber: true, customerName: true, senderCnpj: true, recipientCnpj: true,
         status: true, lastTracking: true, estimatedDelivery: true, hasOccurrence: true,
         carrier: { select: { name: true } },
       },
@@ -101,6 +112,7 @@ router.get('/lookup-nf/:nf', async (req: Request, res: Response) => {
       nfNumber: b.numero,
       customerName: b.customerName,
       senderCnpj: b.senderCnpj,
+      recipientCnpj: b.recipientCnpj,
       status: null,
       lastTracking: null,
       estimatedDelivery: null,
@@ -124,12 +136,18 @@ router.post(
     body('senderCnpj').optional({ values: 'falsy' }).trim(),
     body('descricao').optional({ values: 'falsy' }).trim(),
     body('responsavel').optional({ values: 'falsy' }).trim(),
+    body('clienteDocumento').optional({ values: 'falsy' }).trim(),
   ],
   async (req: Request, res: Response) => {
     const errors = validationResult(req)
     if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() })
 
     try {
+      // CPF/CNPJ do cliente: do pedido no painel ou, venda de balcão fora do painel, da NF achada no Bling
+      const venda = req.body.orderId
+        ? await prisma.order.findUnique({ where: { id: req.body.orderId }, select: { recipientCnpj: true } })
+        : null
+      const clienteDocumento = (venda?.recipientCnpj ?? String(req.body.clienteDocumento ?? '')).replace(/\D/g, '') || null
       const pendencia = await prisma.pendencia.create({
         data: {
           orderId: req.body.orderId || null,
@@ -140,9 +158,11 @@ router.post(
           origem: PendenciaOrigem.MANUAL,
           descricao: req.body.descricao || null,
           responsavel: req.body.responsavel || null,
+          clienteDocumento,
         },
         include: { order: { select: { orderNumber: true } } },
       })
+      await ligarNotasRecentes(pendencia)
       res.status(201).json(pendencia)
     } catch {
       res.status(500).json({ error: 'Falha ao criar pendência' })
@@ -299,6 +319,60 @@ router.post(
     }
   }
 )
+
+/** notas ligadas e situação da pendência, para a tela atualizar o detalhe na hora */
+async function notasDoCaso(id: string) {
+  const p = await prisma.pendencia.findUnique({ where: { id }, include: { envios: ENVIOS_DA_PENDENCIA } })
+  return p ? { envios: p.envios, situacao: situacaoDaPendencia(p) } : null
+}
+
+// POST /pendencias/:id/notas-ligadas { nfNumber } — liga à mão uma nota de devolução/envio ao cliente
+router.post('/:id/notas-ligadas', [body('nfNumber').trim().isInt({ min: 1 }).withMessage('Número da NF inválido')], async (req: Request, res: Response) => {
+  const errors = validationResult(req)
+  if (!errors.isEmpty()) return res.status(400).json({ error: errors.array()[0].msg })
+  try {
+    const pendencia = await prisma.pendencia.findUnique({ where: { id: req.params.id }, select: { senderCnpj: true } })
+    if (!pendencia) return res.status(404).json({ error: 'Pendência não encontrada' })
+    const nf = String(parseInt(req.body.nfNumber, 10))
+    const notas = await prisma.order.findMany({
+      where: {
+        tipoEnvio: { in: ['DEVOLUCAO', 'ENVIO_CLIENTE'] },
+        nfNumber: { in: [nf, nf.padStart(6, '0'), req.body.nfNumber] },
+      },
+      select: { id: true, senderCnpj: true, pendenciaId: true },
+    })
+    // mesma empresa da pendência (o número da NF se repete entre AVIC, AGRO e EQUI)
+    const daEmpresa = notas.filter((o) => !pendencia.senderCnpj || (o.senderCnpj ?? '').replace(/\D/g, '') === pendencia.senderCnpj)
+    if (daEmpresa.length !== 1) {
+      return res.status(404).json({ error: daEmpresa.length === 0
+        ? 'NF não encontrada entre as devoluções e envios ao cliente do painel'
+        : 'Mais de uma nota com esse número: confira a empresa da pendência' })
+    }
+    const nota = daEmpresa[0]
+    if (nota.pendenciaId && nota.pendenciaId !== req.params.id) {
+      return res.status(409).json({ error: 'Esta NF já está ligada a outra pendência: desligue lá primeiro' })
+    }
+    await prisma.order.update({ where: { id: nota.id }, data: { pendenciaId: req.params.id } })
+    res.json(await notasDoCaso(req.params.id))
+  } catch (err) {
+    console.error('[Pendencias] Erro ao ligar NF:', err)
+    res.status(500).json({ error: 'Falha ao ligar a NF' })
+  }
+})
+
+// DELETE /pendencias/:id/notas-ligadas/:orderId — desfaz uma ligação errada
+router.delete('/:id/notas-ligadas/:orderId', async (req: Request, res: Response) => {
+  try {
+    const { count } = await prisma.order.updateMany({
+      where: { id: req.params.orderId, pendenciaId: req.params.id }, data: { pendenciaId: null },
+    })
+    if (count === 0) return res.status(404).json({ error: 'Nota não está ligada a esta pendência' })
+    res.json(await notasDoCaso(req.params.id))
+  } catch (err) {
+    console.error('[Pendencias] Erro ao desligar NF:', err)
+    res.status(500).json({ error: 'Falha ao desligar a NF' })
+  }
+})
 
 // DELETE /pendencias/:id
 router.delete('/:id', async (req: Request, res: Response) => {

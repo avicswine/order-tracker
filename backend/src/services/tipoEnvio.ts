@@ -1,4 +1,4 @@
-import type { TipoEnvio } from '@prisma/client'
+import type { PendenciaTipo, TipoEnvio } from '@prisma/client'
 
 // Classificação das notas pelo nome da natureza da operação no Bling (decisão do José, 29/11/2026, a partir das
 // naturezas usadas por AVIC, AGRO e EQUI desde 01/01/2026). É o ÚNICO lugar com essa regra.
@@ -28,4 +28,17 @@ export function classificarNota(tipoNota: 0 | 1, natureza: string | null | undef
   if (/REMESSA .*CONSERTO/.test(n)) return null
   if (/BONIFICACAO|OUTRAS SAIDAS|REMESSA EM GARANTIA/.test(n)) return 'ENVIO_CLIENTE'
   return 'VENDA'
+}
+
+/**
+ * Que tipo de pendência de pós-venda uma nota (não venda) atende — usado para ligá-la sozinha à pendência do cliente:
+ *   remessa para conserto (ida), retorno de conserto (volta) e remessa em garantia → DEFEITO
+ *   devolução de venda                                                           → DEVOLUCAO
+ *   bonificação e outras saídas (item que faltou)                                → ITEM_FALTANTE
+ */
+export function tipoDePendenciaDaNota(tipoEnvio: TipoEnvio, natureza: string | null | undefined): PendenciaTipo | null {
+  const n = sem(natureza ?? '')
+  if (tipoEnvio === 'DEVOLUCAO') return /CONSERTO/.test(n) ? 'DEFEITO' : 'DEVOLUCAO'
+  if (tipoEnvio === 'ENVIO_CLIENTE') return /CONSERTO|GARANTIA/.test(n) ? 'DEFEITO' : 'ITEM_FALTANTE'
+  return null
 }
