@@ -407,7 +407,8 @@ export async function blingGet(companyKey: string, path: string, retries = 5): P
 }
 
 interface ResolveCarrierResult {
-  carrierId: string
+  /** null: a nota foi lida e veio SEM transportador (só no modo devolução — ver resolveCarrier) */
+  carrierId: string | null
   linkDanfe: string | null
   nfKey: string | null
   // Preenchidos quando a NF é de venda por marketplace. Servem para o pedido já NASCER
@@ -469,7 +470,10 @@ async function resolveCarrier(companyKey: string, nfId: number, nfNumero: string
     const linkDanfe = detail?.data?.linkDanfe ?? null
     const nfKey = detail?.data?.chaveAcesso ?? null
     const { mlOrderId, mlCompany } = marketplaceDaNf(companyKey, detail, nfNumero)
-    if (!transportador?.numeroDocumento) return undefined
+    if (!transportador?.numeroDocumento) {
+      // devolução: a nota foi lida e não tem transportador — quem decide se ela entra é importarDevolucoes
+      return aceitarSemRastreio ? { carrierId: null, linkDanfe, nfKey, mlOrderId, mlCompany } : undefined
+    }
     // devolução pelo Mercado Envios volta sozinha pelo ML (sem coleta): o nome pode vir como "Mercado Envios" ou
     // com a razão social do ML (EBAZAR.COM.BR LTDA, CNPJ do intermediador das vendas do ML)
     if (aceitarSemRastreio && (/mercado|ebazar/i.test(transportador.nome ?? '')
@@ -1009,8 +1013,12 @@ async function importarDevolucoes(companyKey: string, naturezas: Map<number, str
 
       await new Promise((r) => setTimeout(r, 200))
       const resolved = await resolveCarrier(companyKey, nf.id, String(nf.numero), true)
-      if (!resolved) {
-        // sem transportadora (ou Mercado Envios): não há coleta a acompanhar
+      // nota lida sem transportador: remessa para conserto entra com transportadora "A definir" (é sempre produto
+      // voltando — ex.: etiqueta reversa dos Correios, NF 13238, José 29/11/2026); devolução de venda sem
+      // transportadora fica fora (é a automática do Mercado Livre, sem coleta).
+      // undefined = Mercado Envios, bloqueada ou erro ao ler a nota: não entra (erro tenta de novo depois)
+      const semTransportadoraForaDoPainel = resolved?.carrierId === null && !/CONSERTO/i.test(naturezaOperacao ?? '')
+      if (!resolved || semTransportadoraForaDoPainel) {
         devolucaoAvaliadaEm.set(nf.id, Date.now())
         continue
       }

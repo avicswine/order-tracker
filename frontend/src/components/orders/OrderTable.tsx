@@ -176,7 +176,7 @@ export function OrderTable({ orders, isLoading, onViewDetails, meta, onPageChang
                     <StatusBadge
                       status={order.status} hasOccurrence={order.hasOccurrence} lastTracking={order.lastTracking}
                       devolucao={order.tipoEnvio === 'DEVOLUCAO' ? {
-                        semRastreio: order.carrier?.trackingSystem === 'NONE',
+                        semRastreio: !order.carrier || order.carrier.trackingSystem === 'NONE',
                         parada: order.status === 'PENDING' && !!order.nfIssuedAt
                           && Date.now() - new Date(order.nfIssuedAt).getTime() > DIAS_DEVOLUCAO_PARADA * 86400000,
                       } : undefined}
