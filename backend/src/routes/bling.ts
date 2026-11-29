@@ -888,7 +888,7 @@ router.get('/debug/naturezas', async (req: Request, res: Response) => {
   res.json(resultado)
 })
 
-type ContagemNatureza = { natureza: string; notas: number; emitidasPorNos: number; deTerceiros: number; exemplos: string[] }
+type ContagemNatureza = { natureza: string; notas: number; emitidasPorNos: number; deTerceiros: number; semChave: number; exemplos: string[] }
 
 async function contarNaturezas(companyKey: string, desde: string) {
   const nomes = new Map<number, string>()
@@ -908,9 +908,11 @@ async function contarNaturezas(companyKey: string, desde: string) {
       }
       for (const nf of r.data ?? []) {
         const id = nf.naturezaOperacao?.id ?? 0
-        const g = grupos.get(id) ?? { natureza: nomes.get(id) ?? `natureza ${id}`, notas: 0, emitidasPorNos: 0, deTerceiros: 0, exemplos: [] }
+        const g = grupos.get(id) ?? { natureza: nomes.get(id) ?? `natureza ${id}`, notas: 0, emitidasPorNos: 0, deTerceiros: 0, semChave: 0, exemplos: [] }
         g.notas++
-        if (nf.chaveAcesso?.slice(6, 20) === cnpjProprio) g.emitidasPorNos++
+        // sem chave (em digitação, rejeitada): não dá para saber o emitente
+        if (!nf.chaveAcesso) g.semChave++
+        else if (nf.chaveAcesso.slice(6, 20) === cnpjProprio) g.emitidasPorNos++
         else g.deTerceiros++
         if (g.exemplos.length < 5) g.exemplos.push(nf.numero)
         grupos.set(id, g)
