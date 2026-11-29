@@ -560,9 +560,16 @@ interface NfParaPedido {
  * Cria o pedido do Order Tracker a partir de uma NF do Bling — a mesma regra para a importação normal e para a
  * importação pela Frenet. Avisa FATURADO só se a NF foi emitida há até 48h (não dispara aviso retroativo).
  */
-/** tipo do envio do pedido novo; devolução ganha número próprio (AVIC-DEV-…): a nota do cliente pode repetir o
- *  número de uma venda nossa */
-interface TipoDoPedido { tipoEnvio: TipoEnvio; naturezaOperacao: string | null; cnpjRastreio?: string | null }
+/** tipo do envio do pedido novo; a devolução traz o próprio número do pedido (numeroDevolucao) */
+interface TipoDoPedido { tipoEnvio: TipoEnvio; naturezaOperacao: string | null; cnpjRastreio?: string | null; numeroPedido?: string }
+
+/**
+ * Número do pedido de devolução: AVIC-DEV-<id da nota no Bling>. Não usa o número da NF porque a nota do cliente
+ * (CNPJ) segue a numeração DELE — dois clientes podem mandar a nota nº 45, e ela pode repetir o número de uma venda nossa.
+ */
+function numeroDevolucao(companyCode: string, blingId: number): string {
+  return `${companyCode}-DEV-${blingId}`
+}
 
 async function criarPedidoDaNf(
   company: { name: string; code: string; cnpj: string }, nf: NfParaPedido, resolved: ResolveCarrierResult, nota: string,
@@ -571,7 +578,7 @@ async function criarPedidoDaNf(
   const devolucao = tipo.tipoEnvio === 'DEVOLUCAO'
   const newOrder = await prisma.order.create({
     data: {
-      orderNumber: `${company.code}-${devolucao ? 'DEV' : 'NF'}-${nf.numero}`,
+      orderNumber: tipo.numeroPedido ?? `${company.code}-NF-${nf.numero}`,
       customerName: nf.contato?.nome ?? 'Cliente não informado',
       customerEmail: nf.contato?.email ?? null,
       customerPhone: nf.contato?.telefone?.replace(/\D/g, '') || null,
@@ -972,7 +979,8 @@ async function importarDevolucoes(companyKey: string, naturezas: Map<number, str
     for (const nf of nfes) {
       const naturezaOperacao = naturezas.get(nf.naturezaOperacao?.id ?? 0) ?? null
       if (classificarNota(0, naturezaOperacao) !== 'DEVOLUCAO') continue
-      if (existentes.has(`${company.code}-DEV-${nf.numero}`)) continue
+      const numeroPedido = numeroDevolucao(company.code, nf.id)
+      if (existentes.has(numeroPedido)) continue
       if (nf.situacao !== undefined && !SITUACOES_EMITIDA.includes(nf.situacao)) continue
 
       await new Promise((r) => setTimeout(r, 200))
@@ -984,8 +992,8 @@ async function importarDevolucoes(companyKey: string, naturezas: Map<number, str
       const cnpjRastreio = emitente && emitente !== cnpjProprio ? emitente : null
       try {
         await criarPedidoDaNf(company, nf, resolved, `Devolução importada do Bling (${naturezaOperacao})`,
-          { tipoEnvio: 'DEVOLUCAO', naturezaOperacao, cnpjRastreio })
-        existentes.add(`${company.code}-DEV-${nf.numero}`)
+          { tipoEnvio: 'DEVOLUCAO', naturezaOperacao, cnpjRastreio, numeroPedido })
+        existentes.add(numeroPedido)
         criados++
       } catch (err) {
         // outra rodada criou a mesma devolução agora há pouco (número único)
