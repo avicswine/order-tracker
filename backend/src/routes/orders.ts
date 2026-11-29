@@ -1,7 +1,10 @@
 import { Router, Request, Response } from 'express'
 import { body, query, param, validationResult } from 'express-validator'
 import { prisma } from '../lib/prisma'
-import { OrderStatus } from '@prisma/client'
+import { OrderStatus, TipoEnvio } from '@prisma/client'
+
+/** devolução sem nenhum evento da transportadora há mais que isto fica em laranja ("parada") */
+const DIAS_DEVOLUCAO_PARADA = 5
 
 const router = Router()
 
@@ -23,6 +26,8 @@ router.get(
     query('delayed').optional().isBoolean().toBoolean(),
     query('sortBy').optional().isIn(['shippedAt', 'estimatedDelivery']),
     query('sortOrder').optional().isIn(['asc', 'desc']),
+    query('tipoEnvio').optional().isIn(Object.values(TipoEnvio)),
+    query('parada').optional().isBoolean().toBoolean(),
   ],
   async (req: Request, res: Response) => {
     const errors = validationResult(req)
@@ -32,9 +37,11 @@ router.get(
     const limit = (req.query.limit as unknown as number) || 20
     const skip = (page - 1) * limit
 
-    const where: Record<string, unknown> = {}
+    // sem tipo: só vendas (os cards de Devoluções e Envios ao cliente pedem o tipo)
+    const where: Record<string, unknown> = { tipoEnvio: (req.query.tipoEnvio as TipoEnvio) || TipoEnvio.VENDA }
 
     if (req.query.status) where.status = req.query.status as OrderStatus
+
 
     if (req.query.startDate || req.query.endDate) {
       const dateRange: Record<string, Date> = {}
@@ -91,12 +98,26 @@ router.get(
       where.hasOccurrence = true
     }
 
+    // devoluções: as datas da tela valem para as vendas; aqui aparecem todas, das mais novas para as mais antigas
+    const devolucoes = where.tipoEnvio === TipoEnvio.DEVOLUCAO
+    if (devolucoes) {
+      delete where.nfIssuedAt
+      delete where.shippedAt
+    }
+    // devolução parada: ainda sem coleta (nenhum evento) há mais de DIAS_DEVOLUCAO_PARADA dias
+    if (devolucoes && String(req.query.parada) === 'true') {
+      where.status = OrderStatus.PENDING
+      where.nfIssuedAt = { lt: new Date(Date.now() - DIAS_DEVOLUCAO_PARADA * 86400000) }
+    }
+
     try {
       const sortBy = req.query.sortBy as 'shippedAt' | 'estimatedDelivery' | undefined
       const sortOrder = (req.query.sortOrder as 'asc' | 'desc') || 'asc'
-      const orderBy = sortBy
-        ? { [sortBy]: { sort: sortOrder, nulls: 'last' as const } }
-        : { createdAt: 'desc' as const }
+      const orderBy = devolucoes
+        ? { nfIssuedAt: { sort: 'desc' as const, nulls: 'last' as const } }
+        : sortBy
+          ? { [sortBy]: { sort: sortOrder, nulls: 'last' as const } }
+          : { createdAt: 'desc' as const }
 
       const [orders, total] = await Promise.all([
         prisma.order.findMany({
@@ -122,7 +143,7 @@ router.get(
 // GET /orders/summary
 router.get('/summary', async (req: Request, res: Response) => {
   try {
-    const baseWhere: Record<string, unknown> = {}
+    const baseWhere: Record<string, unknown> = { tipoEnvio: TipoEnvio.VENDA }
     if (req.query.shippedStartDate) {
       baseWhere.shippedAt = { gte: new Date(req.query.shippedStartDate as string) }
     }
@@ -155,7 +176,16 @@ router.get('/summary', async (req: Request, res: Response) => {
         status: { in: [OrderStatus.PENDING, OrderStatus.IN_TRANSIT] },
       },
     })
-    res.json({ ...summary, TOTAL: total, DELAYED: delayed })
+    // devoluções: as que ainda não chegaram contam todas (não só as do período) — é o que falta coletar/receber
+    const [devolucoesAbertas, devolucoesParadas, enviosCliente] = await Promise.all([
+      prisma.order.count({ where: { tipoEnvio: TipoEnvio.DEVOLUCAO, status: { in: [OrderStatus.PENDING, OrderStatus.IN_TRANSIT] } } }),
+      prisma.order.count({ where: {
+        tipoEnvio: TipoEnvio.DEVOLUCAO, status: OrderStatus.PENDING,
+        nfIssuedAt: { lt: new Date(Date.now() - DIAS_DEVOLUCAO_PARADA * 86400000) },
+      } }),
+      prisma.order.count({ where: { ...baseWhere, tipoEnvio: TipoEnvio.ENVIO_CLIENTE } }),
+    ])
+    res.json({ ...summary, TOTAL: total, DELAYED: delayed, DEVOLUCOES: devolucoesAbertas, DEVOLUCOES_PARADAS: devolucoesParadas, ENVIOS_CLIENTE: enviosCliente })
   } catch {
     res.status(500).json({ error: 'Failed to fetch summary' })
   }

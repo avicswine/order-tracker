@@ -118,10 +118,16 @@ export interface Order {
   lastTrackingAt: string | null
   trackingEvents?: TrackingEvent[]
   hasOccurrence: boolean
+  /** venda, devolução/conserto (produto voltando do cliente) ou envio ao cliente que não é venda */
+  tipoEnvio?: TipoEnvio
+  naturezaOperacao?: string | null
+  nfIssuedAt?: string | null
   createdAt: string
   updatedAt: string
   statusHistory?: StatusHistory[]
 }
+
+export type TipoEnvio = 'VENDA' | 'DEVOLUCAO' | 'ENVIO_CLIENTE'
 
 export interface OrdersResponse {
   data: Order[]
@@ -135,6 +141,11 @@ export interface OrderSummary {
   CANCELLED: number
   DELAYED: number
   TOTAL: number
+  /** devoluções que ainda não chegaram (todas, não só as do período) */
+  DEVOLUCOES: number
+  /** dessas, as sem coleta há mais de 5 dias */
+  DEVOLUCOES_PARADAS: number
+  ENVIOS_CLIENTE: number
 }
 
 export interface DelayedOrderInfo {
@@ -182,4 +193,8 @@ export interface OrderFilters {
   page?: number
   sortBy?: 'shippedAt' | 'estimatedDelivery'
   sortOrder?: 'asc' | 'desc'
+  /** vazio = vendas */
+  tipoEnvio?: TipoEnvio | ''
+  /** só devoluções sem coleta há mais de 5 dias */
+  parada?: boolean
 }

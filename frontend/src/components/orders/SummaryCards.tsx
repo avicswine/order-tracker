@@ -12,9 +12,14 @@ const cards: { key: string; label: string; tom: Tom }[] = [
   { key: 'DELIVERED',  label: 'Entregues',        tom: STATUS_TOM.DELIVERED },
   { key: 'CANCELLED',  label: 'Cancelados',       tom: STATUS_TOM.CANCELLED },
   { key: 'DELAYED',    label: 'Atrasados',        tom: TOM_ATRASADO },
+  // fora das vendas: produto voltando do cliente, e envios ao cliente que não são venda (bonificação, conserto...)
+  { key: 'DEVOLUCOES',     label: 'Devoluções / Conserto', tom: 'primaria' },
+  { key: 'ENVIOS_CLIENTE', label: 'Envios ao cliente',     tom: 'cinza' },
 ]
 
 function getActiveKey(filters: OrderFilters): string {
+  if (filters.tipoEnvio === 'DEVOLUCAO') return 'DEVOLUCOES'
+  if (filters.tipoEnvio === 'ENVIO_CLIENTE') return 'ENVIOS_CLIENTE'
   if (filters.delayed) return 'DELAYED'
   if (filters.status) return filters.status
   return 'TOTAL'
@@ -41,14 +46,17 @@ export function SummaryCards({ filters, onFilter }: Props) {
   const activeKey = getActiveKey(filters)
 
   function handleClick(key: string) {
-    if (key === 'TOTAL')      onFilter({ status: '', delayed: false })
-    else if (key === 'DELAYED') onFilter({ status: '', delayed: true })
-    else                      onFilter({ status: key as OrderFilters['status'], delayed: false })
+    const limpo = { status: '' as const, delayed: false, parada: false, tipoEnvio: '' as const }
+    if (key === 'DEVOLUCOES')          onFilter({ ...limpo, tipoEnvio: 'DEVOLUCAO' })
+    else if (key === 'ENVIOS_CLIENTE') onFilter({ ...limpo, tipoEnvio: 'ENVIO_CLIENTE' })
+    else if (key === 'TOTAL')          onFilter(limpo)
+    else if (key === 'DELAYED')        onFilter({ ...limpo, delayed: true })
+    else                               onFilter({ ...limpo, status: key as OrderFilters['status'] })
   }
 
   if (isLoading) {
     return (
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 xl:grid-cols-8">
         {cards.map((c) => (
           <div key={c.key} className="resumo h-24 animate-pulse" />
         ))}
@@ -57,7 +65,7 @@ export function SummaryCards({ filters, onFilter }: Props) {
   }
 
   return (
-    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+    <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 xl:grid-cols-8">
       {cards.map((c) => {
         const isActive = activeKey === c.key
         return (
@@ -73,6 +81,16 @@ export function SummaryCards({ filters, onFilter }: Props) {
             <p className={`resumo-valor ${c.key === 'TOTAL' ? '' : TOM[c.tom].texto}`}>
               {data ? (data[c.key as keyof typeof data] ?? '—') : '—'}
             </p>
+            {c.key === 'DEVOLUCOES' && !!data?.DEVOLUCOES_PARADAS && (
+              <span
+                role="button"
+                title="Sem coleta há mais de 5 dias"
+                onClick={(e) => { e.stopPropagation(); onFilter({ status: '', delayed: false, tipoEnvio: 'DEVOLUCAO', parada: true }) }}
+                className={`mt-1 inline-block text-xs font-semibold ${TOM[TOM_ATRASADO].texto} hover:underline`}
+              >
+                {data.DEVOLUCOES_PARADAS} parada{data.DEVOLUCOES_PARADAS > 1 ? 's' : ''}
+              </span>
+            )}
           </button>
         )
       })}

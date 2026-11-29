@@ -1,7 +1,7 @@
 import { useState, useRef } from 'react'
 import type { Order } from '../../types'
 import { StatusBadge } from '../ui/Badge'
-import { formatDate, SENDER_COMPANIES, getTrackingUrl } from '../../lib/utils'
+import { formatDate, SENDER_COMPANIES, getTrackingUrl, DIAS_DEVOLUCAO_PARADA } from '../../lib/utils'
 import { TOM_ATRASADO, seloTom } from '../../lib/estilo'
 import { Spinner } from '../ui/Spinner'
 
@@ -173,7 +173,17 @@ export function OrderTable({ orders, isLoading, onViewDetails, meta, onPageChang
                     onClick={() => onViewDetails(order)}
                     title="Ver detalhes"
                   >
-                    <StatusBadge status={order.status} hasOccurrence={order.hasOccurrence} lastTracking={order.lastTracking} />
+                    <StatusBadge
+                      status={order.status} hasOccurrence={order.hasOccurrence} lastTracking={order.lastTracking}
+                      devolucao={order.tipoEnvio === 'DEVOLUCAO' ? {
+                        semRastreio: order.carrier?.trackingSystem === 'NONE',
+                        parada: order.status === 'PENDING' && !!order.nfIssuedAt
+                          && Date.now() - new Date(order.nfIssuedAt).getTime() > DIAS_DEVOLUCAO_PARADA * 86400000,
+                      } : undefined}
+                    />
+                    {order.tipoEnvio !== 'VENDA' && order.naturezaOperacao && (
+                      <p className="mt-1 text-xs text-slate-500">{order.naturezaOperacao}</p>
+                    )}
                   </div>
                 </td>
                 <td className="text-slate-600">{formatDate(order.shippedAt)}</td>
