@@ -14,9 +14,12 @@ interface Props {
   sortBy?: 'shippedAt' | 'estimatedDelivery'
   sortOrder?: 'asc' | 'desc'
   onSortChange: (sortBy: 'shippedAt' | 'estimatedDelivery', sortOrder: 'asc' | 'desc') => void
+  /** menu ⋮ da linha → "Abrir pendência" (só para quem pode criar pendência) */
+  onAbrirPendencia?: (order: Order) => void
 }
 
-export function OrderTable({ orders, isLoading, onViewDetails, meta, onPageChange, sortBy, sortOrder, onSortChange }: Props) {
+export function OrderTable({ orders, isLoading, onViewDetails, meta, onPageChange, sortBy, sortOrder, onSortChange, onAbrirPendencia }: Props) {
+  const [menuAberto, setMenuAberto] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [copiedCnpjId, setCopiedCnpjId] = useState<string | null>(null)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -210,7 +213,7 @@ export function OrderTable({ orders, isLoading, onViewDetails, meta, onPageChang
                     <span className="text-slate-600">—</span>
                   )}
                 </td>
-                <td className="text-right">
+                <td className="text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                   {(() => {
                     const url = getTrackingUrl(order)
                     return url ? (
@@ -218,13 +221,34 @@ export function OrderTable({ orders, isLoading, onViewDetails, meta, onPageChang
                         href={url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
                         className="btn-outline btn-sm"
                       >
                         Rastreio
                       </a>
                     ) : null
                   })()}
+                  {onAbrirPendencia && (
+                    <span className="relative ml-1 inline-block">
+                      <button
+                        className="btn-ghost btn-sm px-2"
+                        title="Mais opções"
+                        aria-label="Mais opções"
+                        onClick={() => setMenuAberto((m) => (m === order.id ? null : order.id))}
+                      >
+                        ⋮
+                      </button>
+                      {menuAberto === order.id && (
+                        <div className="absolute right-0 z-20 mt-1 w-44 rounded-lg border border-slate-200 bg-white py-1 text-left shadow-lg">
+                          <button
+                            className="block w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                            onClick={() => { setMenuAberto(null); onAbrirPendencia(order) }}
+                          >
+                            🛠 Abrir pendência
+                          </button>
+                        </div>
+                      )}
+                    </span>
+                  )}
                 </td>
               </tr>
             ))}

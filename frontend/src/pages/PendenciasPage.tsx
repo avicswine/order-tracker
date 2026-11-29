@@ -5,7 +5,7 @@ import { Modal } from '../components/ui/Modal'
 import { Spinner } from '../components/ui/Spinner'
 import { useAuth } from '../contexts/AuthContext'
 import type { Pendencia, PendenciaStatus, PendenciaTipo, PendenciaLookupOrder } from '../types'
-import { formatDate, formatDateTime } from '../lib/utils'
+import { formatDate, formatDateTime, PENDENCIA_TIPO_LABEL } from '../lib/utils'
 import { TOM, seloTom, type Tom } from '../lib/estilo'
 
 const EMPRESA_LABEL: Record<string, string> = {
@@ -14,16 +14,7 @@ const EMPRESA_LABEL: Record<string, string> = {
   '56633474000125': 'EQUI',
 }
 
-const TIPO_LABEL: Record<PendenciaTipo, string> = {
-  ATRASO: 'Atraso',
-  OCORRENCIA: 'Ocorrência',
-  DEFEITO: 'Defeito',
-  ITEM_FALTANTE: 'Item faltante',
-  ITEM_TROCADO: 'Item trocado',
-  DEVOLUCAO: 'Devolução',
-  RECLAMACAO_ML: 'Reclamação ML',
-  OUTRO: 'Outro',
-}
+const TIPO_LABEL = PENDENCIA_TIPO_LABEL
 
 const TIPO_TOM: Record<PendenciaTipo, Tom> = {
   ATRASO: 'laranja',
