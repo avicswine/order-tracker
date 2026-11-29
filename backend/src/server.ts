@@ -55,7 +55,7 @@ app.use(rateLimit({
 // Qualquer outra página nesses endereços vai para /portal/ — o painel fica no endereço do Railway.
 app.use((req, res, next) => {
   if (!req.hostname.startsWith('rastreio.')) return next()
-  if (req.path.startsWith('/portal') || req.path.startsWith('/api/public') || req.path === '/api/health') return next()
+  if (req.path === '/portal' || req.path.startsWith('/portal/') ||req.path.startsWith('/api/public') || req.path === '/api/health') return next()
   res.redirect(302, '/portal/')
 })
 
