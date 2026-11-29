@@ -470,6 +470,12 @@ async function resolveCarrier(companyKey: string, nfId: number, nfNumero: string
     const nfKey = detail?.data?.chaveAcesso ?? null
     const { mlOrderId, mlCompany } = marketplaceDaNf(companyKey, detail, nfNumero)
     if (!transportador?.numeroDocumento) return undefined
+    // devolução pelo Mercado Envios volta sozinha pelo ML (sem coleta): o nome pode vir como "Mercado Envios" ou
+    // com a razão social do ML (EBAZAR.COM.BR LTDA, CNPJ do intermediador das vendas do ML)
+    if (aceitarSemRastreio && (/mercado|ebazar/i.test(transportador.nome ?? '')
+        || transportador.numeroDocumento.replace(/\D/g, '') === CNPJ_INTERMEDIARIO_ML)) {
+      return undefined
+    }
 
     const cnpjRaw = transportador.numeroDocumento
     const cnpjNormalizado = cnpjRaw.replace(/\D/g, '')
