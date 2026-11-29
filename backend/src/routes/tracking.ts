@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express'
 import { prisma } from '../lib/prisma'
 import { trackSSW, trackSenior, trackWithPuppeteer, trackSaoMiguel, trackAtualCargas, trackRodonaves, trackBraspress, trackModular } from '../services/tracking'
 import { OrderStatus, TrackingSystem, Prisma } from '@prisma/client'
-import { notifyOrderUpdate, notifyCarrier, registrarSemAviso, ATRASO_MIN_DIAS, CARRIER_NOTIFY_MAX_AGE_DAYS } from '../services/notifier'
+import { notifyOrderUpdate, notifyCarrier, registrarSemAviso, nomeTransportadoraCliente, ATRASO_MIN_DIAS, CARRIER_NOTIFY_MAX_AGE_DAYS } from '../services/notifier'
 import { criarPendenciaAuto, resolverPendenciasAutoSeEntregue } from '../services/pendencias'
 import { sincronizarNotasCombinar } from '../services/notasCombinarEntrega'
 import { rastrearFrenet, type EmpresaFrenet } from '../services/frenet'
@@ -200,6 +200,7 @@ export async function runTrackingSync(onProgress?: ProgressCallback, systems?: T
           estimatedDelivery: estimatedDelivery ?? null,
           lastTracking: lastEvent,
           lastTrackingAt: new Date(),
+          transportadora: nomeTransportadoraCliente(carrier.name, order.frenetServico),
         }).catch(err => console.error(`[Notifier] Erro ao notificar ${order.orderNumber}:`, err))
       }
 
