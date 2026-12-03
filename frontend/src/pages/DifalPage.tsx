@@ -623,10 +623,15 @@ function GuiasPendentes({ lugarCards, acaoExtra }: { lugarCards: HTMLElement | n
       g.difalCalculado.toFixed(2).replace('.', ','),
     )
     if (digitado === null) return
-    // aceita "169,22", "1.169,22" e "169.22"
+    // aceita só "169,22", "1.169,22", "169" e "169.22"; recusa o ambíguo ("1.169" = mil ou um real?)
     const texto = digitado.trim()
-    const valor = Number(texto.includes(',') ? texto.replace(/\./g, '').replace(',', '.') : texto)
-    if (!(valor > 0)) { setErroTexto(`Valor inválido: "${digitado}".`); return }
+    const brasileiro = /^\d{1,3}(\.\d{3})*,\d{1,2}$|^\d+,\d{1,2}$/.test(texto)
+    const valor = brasileiro ? Number(texto.replace(/\./g, '').replace(',', '.')) : /^\d+(\.\d{1,2})?$/.test(texto) ? Number(texto) : NaN
+    if (!(valor > 0)) { setErroTexto(`Valor inválido: "${digitado}". Digite como no extrato, ex.: 169,22`); return }
+    // valor muito acima do DIFAL: provável vírgula esquecida ("16922")
+    if (valor > g.difalCalculado * VEZES_DIFAL_SUSPEITO && !window.confirm(
+      `${brl(valor)} é mais de ${VEZES_DIFAL_SUSPEITO} vezes o DIFAL calculado (${brl(g.difalCalculado)}). O valor está certo?`,
+    )) return
     const diferenca = valor - g.difalCalculado
     const comparacao = Math.abs(diferenca) < 0.005 ? 'igual ao DIFAL calculado'
       : `${brl(Math.abs(diferenca))} a ${diferenca > 0 ? 'mais' : 'menos'} que o DIFAL calculado (${brl(g.difalCalculado)})`
@@ -963,6 +968,8 @@ function atalhosPeriodo(): [string, string, string][] {
 
 /** máximo de guias por lote: manual GNRE (o servidor usa LIMITE_GUIAS_POR_LOTE em gnre.ts com o mesmo valor) */
 const LIMITE_GUIAS_LOTE = 50
+/** "Pago por fora" acima disto vezes o DIFAL calculado pede confirmação a mais (multa e juros não chegam perto) */
+const VEZES_DIFAL_SUSPEITO = 3
 
 // planilha das atrasadas para a contabilidade: só dados da nota, sem nome nem CPF do cliente (LGPD)
 function baixarListaAtrasadas(notas: DifalGuiaPendente[]) {
