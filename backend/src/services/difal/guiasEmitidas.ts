@@ -183,8 +183,11 @@ export async function marcarPagaPorFora(prisma: PrismaClient, id: string, data: 
   if (!guiaDoPainelNaoPagavel(lote, guiaDaNota(n, lote?.resultadoXml), dataBR())) {
     throw new Error(`a guia do painel da NF ${n.nfNumero} pode ser paga (ou o lote não foi consultado): use a caixinha "Marcar como paga"`)
   }
-  await prisma.difalNota.update({
-    where: { id },
+  // o filtro repete as travas: nota devolvida à fila ou marcada no meio do caminho não é gravada; divergente
+  // (cancelada?) se confere antes
+  const r = await prisma.difalNota.updateMany({
+    where: { id, guiaLoteId: n.guiaLoteId, guiaPagaEm: null, situacao: { not: 'DIVERGENTE' } },
     data: { guiaPagaEm: new Date(`${data}T12:00:00Z`), difalPagoGuia: Math.round(valor * 100) / 100, situacao: 'PAGO' },
   })
+  if (r.count === 0) throw new Error(`a NF ${n.nfNumero} mudou ou está divergente (cancelada?): atualize a tela e confira`)
 }
