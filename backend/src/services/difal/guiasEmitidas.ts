@@ -5,7 +5,7 @@
  */
 import type { PrismaClient } from '@prisma/client'
 import { lerResultadoLote } from './portalGnre'
-import { prazoDoDifal, mlRecolheDifal, UFS_COM_COBRANCA, guiaDaNota, guiaDoPainelNaoPagavel, notaPodeVoltarAFila, JANELA_ML_DIAS } from './guias'
+import { prazoDoDifal, mlRecolheDifal, UFS_COM_COBRANCA, guiaDaNota, guiaDoPainelNaoPagavel, guiaVencida, notaPodeVoltarAFila, JANELA_ML_DIAS } from './guias'
 import { dataBR, somarDias } from '../separacao/datas'
 
 /** guia aceita há mais que isso e não marcada como paga entra no alerta */
@@ -86,14 +86,23 @@ export async function listarGuiasEmitidas(prisma: PrismaClient): Promise<{ guias
 
   const alertas: AlertaGuias[] = []
   // mesma nota com mais de uma guia aceita pelo portal, em qualquer lote de PRODUÇÃO (guia de teste não é paga:
-  // a mesma NF testada e depois emitida de verdade não é dobro). Guia de nota devolvida à fila (venceu sem pagar) não
-  // conta: o banco não aceita mais o código de barras dela.
-  const notaNoLote = new Set(notas.map((n) => `${n.guiaLoteId}|${n.nfNumero.replace(/\D/g, '').slice(-10)}`))
+  // a mesma NF testada e depois emitida de verdade não é dobro). A guia VENCIDA de nota devolvida à fila ("Gerar guia
+  // nova") não conta como dobro, mas avisa até a nota ser marcada como paga: confira no extrato que a antiga não foi paga.
+  const hoje = dataBR()
+  const idGuia = (n: { nfNumero: string }) => n.nfNumero.replace(/\D/g, '').slice(-10) // identificadorGuia do lote
+  const notaNoLote = new Set(notas.map((n) => `${n.guiaLoteId}|${idGuia(n)}`))
+  const notaPaga = new Set(notas.filter((n) => n.guiaPagaEm).map((n) => `${n.empresa}|${idGuia(n)}`))
   const aceitas = new Map<string, string[]>()
   for (const l of resultado.values()) {
     if (l.ambiente !== 'producao') continue
     for (const g of l.guias) {
-      if (g.situacaoGuia !== '0' || !g.identificadorGuia || !notaNoLote.has(`${l.id}|${g.identificadorGuia}`)) continue
+      if (g.situacaoGuia !== '0' || !g.identificadorGuia) continue
+      if (!notaNoLote.has(`${l.id}|${g.identificadorGuia}`) && guiaVencida(g, hoje)) {
+        if (!notaPaga.has(`${l.empresa}|${g.identificadorGuia}`)) {
+          alertas.push({ tipo: 'dobro', texto: `${l.empresa} NF ${g.identificadorGuia}: a guia do lote ${l.id} venceu e foi trocada; antes de pagar a nova, confira no extrato que a antiga não foi paga` })
+        }
+        continue
+      }
       const chave = `${l.empresa} NF ${g.identificadorGuia}`
       aceitas.set(chave, [...(aceitas.get(chave) ?? []), l.id])
     }
