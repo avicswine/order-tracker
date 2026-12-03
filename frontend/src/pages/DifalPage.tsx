@@ -585,6 +585,57 @@ function GuiasPendentes({ lugarCards, acaoExtra }: { lugarCards: HTMLElement | n
     },
     onError: (e) => setErroTexto(`Pagamento: ${mensagemErro(e)}`),
   })
+  // guia presa (lote recusado, guia recusada ou vencida): volta para a fila para gerar outra (José, 02/12/2026)
+  const devolverNota = useMutation({
+    mutationFn: difalApi.devolverNotaAFila,
+    onSuccess: () => {
+      setAviso('Nota devolvida à fila: gere um lote novo com ela e pague a guia no mesmo dia.')
+      qc.invalidateQueries({ queryKey: ['difal-guias-pendentes'] })
+      qc.invalidateQueries({ queryKey: ['difal-guias-emitidas'] })
+      qc.invalidateQueries({ queryKey: ['difal-lotes'] })
+    },
+    onError: (e) => setErroTexto(`Devolver à fila: ${mensagemErro(e)}`),
+  })
+  function devolverAFila(g: DifalGuiaPendente) {
+    setErroTexto(null)
+    setAviso(null)
+    const pergunta = g.guiaVencidaEm
+      ? `A guia da NF ${g.nfNumero} venceu em ${dataBr(g.guiaVencidaEm)} e o banco não aceita mais.\n\nConfirma que esta guia NÃO foi paga? Se foi paga, cancele e marque como paga.\n\nA nota volta para a fila para gerar uma guia nova.`
+      : `Devolver a NF ${g.nfNumero} à fila para gerar outra guia? Se ela já foi paga por fora do painel, cancele e use "Pago por fora".`
+    if (window.confirm(pergunta)) devolverNota.mutate(g.id)
+  }
+  // guia gerada fora do painel (site da GNRE/Sefaz) e paga no banco: grava o valor do extrato, com multa e juros
+  const pagaPorFora = useMutation({
+    mutationFn: ({ id, valor }: { id: string; valor: number }) => difalApi.marcarPagaPorFora(id, dataPagamento, valor),
+    onSuccess: () => {
+      setAviso(`Marcada como paga por fora em ${dataBr(dataPagamento)}.`)
+      qc.invalidateQueries({ queryKey: ['difal-guias-pendentes'] })
+      qc.invalidateQueries({ queryKey: ['difal-guias-emitidas'] })
+      qc.invalidateQueries({ queryKey: ['difal-resumo'] })
+    },
+    onError: (e) => setErroTexto(`Pago por fora: ${mensagemErro(e)}`),
+  })
+  function registrarPagaPorFora(g: DifalGuiaPendente) {
+    setErroTexto(null)
+    setAviso(null)
+    const digitado = window.prompt(
+      `NF ${g.nfNumero}: valor pago de verdade, como está no extrato (com multa e juros).\nData do pagamento: ${dataBr(dataPagamento)} (para mudar, use o campo de data no alto da lista).`,
+      g.difalCalculado.toFixed(2).replace('.', ','),
+    )
+    if (digitado === null) return
+    // aceita "169,22", "1.169,22" e "169.22"
+    const texto = digitado.trim()
+    const valor = Number(texto.includes(',') ? texto.replace(/\./g, '').replace(',', '.') : texto)
+    if (!(valor > 0)) { setErroTexto(`Valor inválido: "${digitado}".`); return }
+    const diferenca = valor - g.difalCalculado
+    const comparacao = Math.abs(diferenca) < 0.005 ? 'igual ao DIFAL calculado'
+      : `${brl(Math.abs(diferenca))} a ${diferenca > 0 ? 'mais' : 'menos'} que o DIFAL calculado (${brl(g.difalCalculado)})`
+    if (window.confirm(`Marcar a NF ${g.nfNumero} como paga por fora em ${dataBr(dataPagamento)}, valor ${brl(valor)}?\n\nPagou ${comparacao}.`)) {
+      pagaPorFora.mutate({ id: g.id, valor })
+    }
+  }
+  const notaOcupada = devolverNota.isPending || pagaPorFora.isPending
+
   function comprovantes(ids: string[], rotulo: string) {
     setErroTexto(null)
     setAviso(null)
@@ -802,8 +853,16 @@ function GuiasPendentes({ lugarCards, acaoExtra }: { lugarCards: HTMLElement | n
                   <span className="flex flex-wrap items-center gap-1.5">
                     {g.situacao === 'DIVERGENTE' ? (
                       <span title={g.observacao ?? undefined} className={`whitespace-normal ${seloTom('vermelho')}`}>● nota divergente (cancelada?) — conferir</span>
-                    ) : g.guiaGeradaEm && ['1', '2'].includes(g.situacaoGuia ?? '') ? (
-                      <span className={`whitespace-normal ${seloTom('vermelho')}`}>guia recusada · em Lotes GNRE, &ldquo;Devolver à fila&rdquo;</span>
+                    ) : g.guiaGeradaEm && !g.guiaAceita && g.guiaPagaEm ? (
+                      <span className={`whitespace-nowrap ${seloTom('verde')}`}>paga por fora em {dataBr(g.guiaPagaEm)}</span>
+                    ) : g.guiaGeradaEm && (g.loteRecusado || ['1', '2'].includes(g.situacaoGuia ?? '')) ? (
+                      <>
+                        <span className={`whitespace-normal ${seloTom('vermelho')}`}>
+                          {g.loteRecusado ? 'lote recusado pelo portal · sem guia para pagar' : 'guia recusada · não pode ser paga'}
+                        </span>
+                        <button onClick={() => devolverAFila(g)} disabled={notaOcupada} className="btn-secondary btn-sm whitespace-nowrap">Devolver à fila</button>
+                        <button onClick={() => registrarPagaPorFora(g)} disabled={notaOcupada} className="btn-secondary btn-sm whitespace-nowrap">Pago por fora</button>
+                      </>
                     ) : g.guiaGeradaEm && g.situacaoGuia === '3' ? (
                       <span className={`whitespace-normal ${seloTom('ambar')}`}>erro de comunicação com o estado · consulte o lote de novo; sem código de barras, &ldquo;Devolver à fila&rdquo;</span>
                     ) : g.guiaGeradaEm && !g.guiaAceita ? (
@@ -812,7 +871,12 @@ function GuiasPendentes({ lugarCards, acaoExtra }: { lugarCards: HTMLElement | n
                       <>
                         {g.guiaPagaEm
                           ? <span className={`whitespace-nowrap ${seloTom('verde')}`}>paga em {dataBr(g.guiaPagaEm)}</span>
-                          : <span className={`whitespace-nowrap ${seloTom('ambar')}`}>aceita · falta pagar</span>}
+                          : g.guiaVencidaEm
+                            ? <>
+                                <span className={`whitespace-nowrap ${seloTom('vermelho')}`}>guia venceu em {dataBr(g.guiaVencidaEm)} · não pagar</span>
+                                <button onClick={() => devolverAFila(g)} disabled={notaOcupada} className="btn-secondary btn-sm whitespace-nowrap">Gerar guia nova</button>
+                              </>
+                            : <span className={`whitespace-nowrap ${seloTom('ambar')}`}>aceita · falta pagar</span>}
                         {g.mlRecolhe && (
                           <button
                             onClick={() => comprovantes([g.id], `da NF ${g.nfNumero}`)}
@@ -845,10 +909,12 @@ function GuiasPendentes({ lugarCards, acaoExtra }: { lugarCards: HTMLElement | n
 /** texto da situação da nota (o mesmo do selo), para o filtro da coluna */
 function textoSituacao(g: DifalGuiaPendente): string {
   if (g.situacao === 'DIVERGENTE') return 'nota divergente'
+  if (g.guiaGeradaEm && !g.guiaAceita && g.guiaPagaEm) return 'paga por fora'
+  if (g.guiaGeradaEm && g.loteRecusado) return 'lote recusado'
   if (g.guiaGeradaEm && ['1', '2'].includes(g.situacaoGuia ?? '')) return 'guia recusada'
   if (g.guiaGeradaEm && g.situacaoGuia === '3') return 'erro de comunicação'
   if (g.guiaGeradaEm && !g.guiaAceita) return 'guia gerada'
-  if (g.guiaGeradaEm) return g.guiaPagaEm ? 'paga' : 'aceita · falta pagar'
+  if (g.guiaGeradaEm) return g.guiaPagaEm ? 'paga' : g.guiaVencidaEm ? 'guia vencida' : 'aceita · falta pagar'
   return g.pronta ? 'pronta' : 'falta dado'
 }
 
