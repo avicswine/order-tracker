@@ -875,6 +875,7 @@ function GuiasPendentes({ lugarCards, acaoExtra }: { lugarCards: HTMLElement | n
                             ? <>
                                 <span className={`whitespace-nowrap ${seloTom('vermelho')}`}>guia venceu em {dataBr(g.guiaVencidaEm)} · não pagar</span>
                                 <button onClick={() => devolverAFila(g)} disabled={notaOcupada} className="btn-secondary btn-sm whitespace-nowrap">Gerar guia nova</button>
+                                <button onClick={() => registrarPagaPorFora(g)} disabled={notaOcupada} className="btn-secondary btn-sm whitespace-nowrap">Pago por fora</button>
                               </>
                             : <span className={`whitespace-nowrap ${seloTom('ambar')}`}>aceita · falta pagar</span>}
                         {g.mlRecolhe && (

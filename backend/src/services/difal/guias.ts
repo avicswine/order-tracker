@@ -205,6 +205,19 @@ export function guiaDaNota(nota: { nfNumero: string }, resultadoXml: string | nu
   return lerResultadoLote(resultadoXml).guias.find((g) => g.identificadorGuia === id)
 }
 
+/** guia aceita cujo último dia de pagamento já passou: o banco não aceita mais o código de barras */
+export function guiaVencida(g: GuiaResultado | undefined, hojeBr: string): boolean {
+  return g?.situacaoGuia === '0' && !!g.dataLimitePagamento && g.dataLimitePagamento < hojeBr
+}
+
+/**
+ * A guia do painel para esta nota não pode (mais) ser paga: lote recusado inteiro, guia sem como pagar ou vencida.
+ * Só nesses casos a nota pode voltar à fila ou ser marcada como paga por fora (José, 02/12/2026).
+ */
+export function guiaDoPainelNaoPagavel(lote: { situacaoCodigo: string | null } | null | undefined, g: GuiaResultado | undefined, hojeBr: string): boolean {
+  return lote?.situacaoCodigo === LOTE_COM_ERRO || (!!g && guiaSemComoPagar(g)) || guiaVencida(g, hojeBr)
+}
+
 /** situação (0 = processada) da guia desta nota no resultado do lote; null se o lote não foi enviado/consultado */
 function situacaoDaGuia(nota: { nfNumero: string }, resultadoXml: string | null | undefined): string | null {
   return guiaDaNota(nota, resultadoXml)?.situacaoGuia ?? null
@@ -371,8 +384,7 @@ export async function listarGuiasPendentes(prisma: PrismaClient, empresa?: strin
       guiaAceita: guia?.situacaoGuia === '0',
       situacaoGuia: guia?.situacaoGuia ?? null,
       loteRecusado: lote?.situacaoCodigo === LOTE_COM_ERRO,
-      guiaVencidaEm: guia?.situacaoGuia === '0' && !n.guiaPagaEm && guia.dataLimitePagamento && guia.dataLimitePagamento < hoje
-        ? guia.dataLimitePagamento : null,
+      guiaVencidaEm: !n.guiaPagaEm && guiaVencida(guia, hoje) ? guia!.dataLimitePagamento! : null,
       situacao: n.situacao,
       observacao: n.observacao,
       estadoComCobranca: UFS_COM_COBRANCA.includes(n.clienteUf),

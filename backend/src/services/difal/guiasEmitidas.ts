@@ -5,7 +5,7 @@
  */
 import type { PrismaClient } from '@prisma/client'
 import { lerResultadoLote } from './portalGnre'
-import { prazoDoDifal, mlRecolheDifal, UFS_COM_COBRANCA, guiaDaNota, guiaSemComoPagar, LOTE_COM_ERRO } from './guias'
+import { prazoDoDifal, mlRecolheDifal, UFS_COM_COBRANCA, guiaDaNota, guiaDoPainelNaoPagavel } from './guias'
 import { dataBR, somarDias } from '../separacao/datas'
 
 /** guia aceita há mais que isso e não marcada como paga entra no alerta */
@@ -156,9 +156,7 @@ export async function devolverNotaAFila(prisma: PrismaClient, id: string): Promi
     throw new Error(`a guia da NF ${n.nfNumero} está num arquivo de pagamento do Sicredi: confira no banco se não foi paga e tire do arquivo antes`)
   }
   const lote = await prisma.difalLoteGnre.findUnique({ where: { id: n.guiaLoteId }, select: { situacaoCodigo: true, resultadoXml: true } })
-  const guia = guiaDaNota(n, lote?.resultadoXml)
-  const vencida = guia?.situacaoGuia === '0' && !!guia.dataLimitePagamento && guia.dataLimitePagamento < dataBR()
-  if (lote?.situacaoCodigo !== LOTE_COM_ERRO && !(guia && guiaSemComoPagar(guia)) && !vencida) {
+  if (!guiaDoPainelNaoPagavel(lote, guiaDaNota(n, lote?.resultadoXml), dataBR())) {
     throw new Error(`a guia da NF ${n.nfNumero} ainda pode ser paga (ou o lote não foi consultado): não dá para gerar outra`)
   }
   // o filtro repete as travas: se alguém marcou como paga no meio do caminho, não devolve
@@ -171,8 +169,8 @@ export async function devolverNotaAFila(prisma: PrismaClient, id: string): Promi
 
 /**
  * Guia paga por fora do painel (gerada no site da GNRE ou da Sefaz e paga no banco) para nota cuja guia do painel não
- * tem como ser paga (lote recusado inteiro, guia invalidada ou com erro sem código de barras). Grava a data e o valor
- * pago de verdade, que pode ter multa e juros (5 notas da AGRO pagas assim em 02/12/2026).
+ * tem como ser paga (lote recusado inteiro, guia invalidada, com erro sem código de barras ou vencida). Grava a data e
+ * o valor pago de verdade, que pode ter multa e juros (5 notas da AGRO pagas assim em 02/12/2026).
  */
 export async function marcarPagaPorFora(prisma: PrismaClient, id: string, data: string, valor: number): Promise<void> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) throw new Error('data de pagamento deve estar em AAAA-MM-DD')
@@ -182,8 +180,7 @@ export async function marcarPagaPorFora(prisma: PrismaClient, id: string, data: 
   if (!n.guiaLoteId) throw new Error(`a NF ${n.nfNumero} não tem guia gerada no painel`)
   if (n.guiaPagaEm) throw new Error(`a NF ${n.nfNumero} já está marcada como paga`)
   const lote = await prisma.difalLoteGnre.findUnique({ where: { id: n.guiaLoteId }, select: { situacaoCodigo: true, resultadoXml: true } })
-  const guia = guiaDaNota(n, lote?.resultadoXml)
-  if (lote?.situacaoCodigo !== LOTE_COM_ERRO && !(guia && guiaSemComoPagar(guia))) {
+  if (!guiaDoPainelNaoPagavel(lote, guiaDaNota(n, lote?.resultadoXml), dataBR())) {
     throw new Error(`a guia do painel da NF ${n.nfNumero} pode ser paga (ou o lote não foi consultado): use a caixinha "Marcar como paga"`)
   }
   await prisma.difalNota.update({
