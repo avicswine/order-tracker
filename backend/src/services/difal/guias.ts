@@ -11,7 +11,7 @@
  */
 import type { PrismaClient, DifalNota, DifalAliquota, DifalEmitente, Prisma } from '@prisma/client'
 import { montarLoteGnre, ErroMontagemGnre, LIMITE_GUIAS_POR_LOTE, type GuiaGnre } from './gnre'
-import { ambienteGnre, lerResultadoLote } from './portalGnre'
+import { ambienteGnre, lerResultadoLote, type GuiaResultado } from './portalGnre'
 import { dataBR, somarDias } from '../separacao/datas'
 
 export interface GuiaPendente {
@@ -51,6 +51,10 @@ export interface GuiaPendente {
   situacaoGuia: string | null
   /** a guia foi processada com sucesso pelo portal (libera 'Comprovante enviado') */
   guiaAceita: boolean
+  /** o portal recusou o lote inteiro (LOTE_COM_ERRO): esta nota não tem guia para pagar */
+  loteRecusado: boolean
+  /** guia aceita e não paga cujo último dia de pagamento já passou (AAAA-MM-DD); null se não venceu */
+  guiaVencidaEm: string | null
   situacao: string
   observacao: string | null
   /** estado em que já tivemos cobrança de DIFAL (UFS_COM_COBRANCA): a tela mostra só esses por padrão */
@@ -176,11 +180,34 @@ function oQueFalta(nota: DifalNota, aliquota: DifalAliquota | undefined, emitent
 
 const SITUACOES_ABERTAS = ['PENDENTE', 'ATRASADO'] as const
 
+/**
+ * Situação do LOTE no portal quando ele inteiro deu erro ("Erro no processamento do lote. Enviar o lote novamente.",
+ * texto do próprio portal): nenhuma guia foi criada (lote da AGRO de 01/12/2026).
+ */
+export const LOTE_COM_ERRO = '404'
+
+/** situações da guia que garantem que ela NÃO vale para pagamento (manual GNRE): 1 invalidada pelo Portal, 2 pela UF */
+export const GUIAS_INVALIDADAS = new Set(['1', '2'])
+
+/**
+ * Guia que não tem como ser paga: invalidada (1/2) ou erro de comunicação (3, código 703) sem linha digitável. Pelo
+ * manual GNRE v2.17 (pág. 30) o código de barras só vem na guia processada; sem ele, gerar outra não cria pagamento
+ * em dobro. Pendente (4) fica de fora: a guia ainda pode valer.
+ */
+export function guiaSemComoPagar(g: GuiaResultado): boolean {
+  return GUIAS_INVALIDADAS.has(g.situacaoGuia) || (g.situacaoGuia === '3' && !g.linhaDigitavel && !g.codigoBarras && !g.qrcodePayload)
+}
+
+/** a guia desta nota no resultado do lote; undefined se o lote não foi enviado/consultado */
+export function guiaDaNota(nota: { nfNumero: string }, resultadoXml: string | null | undefined): GuiaResultado | undefined {
+  if (!resultadoXml) return undefined
+  const id = nota.nfNumero.replace(/\D/g, '').slice(-10) // mesmo identificadorGuia da montagem do lote
+  return lerResultadoLote(resultadoXml).guias.find((g) => g.identificadorGuia === id)
+}
+
 /** situação (0 = processada) da guia desta nota no resultado do lote; null se o lote não foi enviado/consultado */
 function situacaoDaGuia(nota: { nfNumero: string }, resultadoXml: string | null | undefined): string | null {
-  if (!resultadoXml) return null
-  const id = nota.nfNumero.replace(/\D/g, '').slice(-10) // mesmo identificadorGuia da montagem do lote
-  return lerResultadoLote(resultadoXml).guias.find((g) => g.identificadorGuia === id)?.situacaoGuia ?? null
+  return guiaDaNota(nota, resultadoXml)?.situacaoGuia ?? null
 }
 
 /** José anexou o comprovante na venda do ML: a venda sai da lista e deixa de contar como 'ML cobra' no fechamento. */
@@ -303,9 +330,9 @@ export async function listarGuiasPendentes(prisma: PrismaClient, empresa?: strin
   // resultado do portal das guias já geradas (vendas do ML esperando comprovante)
   const lotes = await prisma.difalLoteGnre.findMany({
     where: { id: { in: notas.map((n) => n.guiaLoteId).filter((x): x is string => !!x) } },
-    select: { id: true, resultadoXml: true },
+    select: { id: true, resultadoXml: true, situacaoCodigo: true },
   })
-  const resultadoPorLote = new Map(lotes.map((l) => [l.id, l.resultadoXml]))
+  const lotePorId = new Map(lotes.map((l) => [l.id, l]))
 
   return notas.map((n) => {
     const ml = n.responsavel === 'ML_PAGA'
@@ -319,6 +346,8 @@ export async function listarGuiasPendentes(prisma: PrismaClient, empresa?: strin
     if (soConsulta) faltando.push('o ML recolhe o DIFAL (envio pelo ML): não gerar guia')
     // regra do José (20/11/2026): todo DIFAL é pago no dia da emissão da NF, de qualquer canal
     const prazo = prazoDoDifal(n.emitidaEm)
+    const lote = n.guiaLoteId ? lotePorId.get(n.guiaLoteId) : undefined
+    const guia = guiaDaNota(n, lote?.resultadoXml)
     return {
       id: n.id,
       empresa: n.empresa,
@@ -339,8 +368,11 @@ export async function listarGuiasPendentes(prisma: PrismaClient, empresa?: strin
       guiaPagaEm: n.guiaPagaEm,
       mlOrderId: n.mlOrderId,
       guiaGeradaEm: n.guiaGeradaEm,
-      guiaAceita: situacaoDaGuia(n, n.guiaLoteId ? resultadoPorLote.get(n.guiaLoteId) : null) === '0',
-      situacaoGuia: n.guiaLoteId ? situacaoDaGuia(n, resultadoPorLote.get(n.guiaLoteId)) : null,
+      guiaAceita: guia?.situacaoGuia === '0',
+      situacaoGuia: guia?.situacaoGuia ?? null,
+      loteRecusado: lote?.situacaoCodigo === LOTE_COM_ERRO,
+      guiaVencidaEm: guia?.situacaoGuia === '0' && !n.guiaPagaEm && guia.dataLimitePagamento && guia.dataLimitePagamento < hoje
+        ? guia.dataLimitePagamento : null,
       situacao: n.situacao,
       observacao: n.observacao,
       estadoComCobranca: UFS_COM_COBRANCA.includes(n.clienteUf),
