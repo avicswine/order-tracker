@@ -40,6 +40,10 @@ const CHANNEL_STYLE: Record<string, { tom: Tom; icon: string; rotulo: string }> 
   EMAIL:       { tom: 'primaria',  icon: '✉️', rotulo: 'E-mail' },
   ML_MENSAGEM: { tom: 'ambar',     icon: '🛒', rotulo: 'Mensagem no ML' },
   SEM_AVISO:   { tom: 'cinza',     icon: '🚫', rotulo: 'Sem aviso' },
+  // Estes dois não vão para o cliente: quem recebe é o responsável da transportadora
+  // (notifyCarrier). O rótulo diz isso, senão o telefone dele parece ser o do cliente.
+  CARRIER_OCORRENCIA: { tom: 'vermelho', icon: '🚛', rotulo: 'Transportadora — ocorrência' },
+  CARRIER_ATRASO:     { tom: 'laranja',  icon: '🚛', rotulo: 'Transportadora — atraso' },
 }
 
 function estiloDoCanal(canal: string) {
@@ -91,6 +95,8 @@ export function LogsPage() {
             <option value="EMAIL">E-mail</option>
             <option value="ML_MENSAGEM">Mensagem no ML</option>
             <option value="SEM_AVISO">Sem aviso</option>
+            <option value="CARRIER_OCORRENCIA">Transportadora — ocorrência</option>
+            <option value="CARRIER_ATRASO">Transportadora — atraso</option>
           </select>
         </div>
         <div>
