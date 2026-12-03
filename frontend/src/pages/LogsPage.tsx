@@ -6,7 +6,8 @@ import { seloTom, type Tom } from '../lib/estilo'
 
 interface Notification {
   id: string
-  channel: 'WHATSAPP' | 'EMAIL'
+  /** texto livre: o notifier grava WHATSAPP, EMAIL, ML_MENSAGEM e SEM_AVISO */
+  channel: string
   recipient: string | null
   eventText: string | null
   sentAt: string
@@ -31,9 +32,18 @@ const COMPANY_BY_CNPJ: Record<string, string> = {
   '56.633.474/0001-25': 'EQUI',
 }
 
-const CHANNEL_STYLE = {
-  WHATSAPP: { tom: 'verde' as Tom, icon: '💬' },
-  EMAIL:    { tom: 'primaria' as Tom, icon: '✉️' },
+// Todos os canais que o notifier grava. Canal que não estiver aqui aparece em cinza com o
+// próprio nome — antes a tela quebrava e ficava branca ao encontrar um canal desconhecido
+// (ML_MENSAGEM e SEM_AVISO entraram no backend e aqui não; achado pelo José em 03/12/2026).
+const CHANNEL_STYLE: Record<string, { tom: Tom; icon: string; rotulo: string }> = {
+  WHATSAPP:    { tom: 'verde',     icon: '💬', rotulo: 'WhatsApp' },
+  EMAIL:       { tom: 'primaria',  icon: '✉️', rotulo: 'E-mail' },
+  ML_MENSAGEM: { tom: 'ambar',     icon: '🛒', rotulo: 'Mensagem no ML' },
+  SEM_AVISO:   { tom: 'cinza',     icon: '🚫', rotulo: 'Sem aviso' },
+}
+
+function estiloDoCanal(canal: string) {
+  return CHANNEL_STYLE[canal] ?? { tom: 'cinza' as Tom, icon: '•', rotulo: canal }
 }
 
 
@@ -78,7 +88,9 @@ export function LogsPage() {
           <select className="input w-40" value={channel} onChange={e => { setChannel(e.target.value); setPage(1) }}>
             <option value="">Todos</option>
             <option value="WHATSAPP">WhatsApp</option>
-            <option value="EMAIL">Email</option>
+            <option value="EMAIL">E-mail</option>
+            <option value="ML_MENSAGEM">Mensagem no ML</option>
+            <option value="SEM_AVISO">Sem aviso</option>
           </select>
         </div>
         <div>
@@ -129,7 +141,7 @@ export function LogsPage() {
             ) : data?.data.length === 0 ? (
               <tr><td colSpan={7}><div className="estado-vazio">Nenhum registro encontrado</div></td></tr>
             ) : data?.data.map(n => {
-              const ch = CHANNEL_STYLE[n.channel]
+              const ch = estiloDoCanal(n.channel)
               const company = n.order.senderCnpj ? COMPANY_BY_CNPJ[n.order.senderCnpj] ?? '' : ''
               return (
                 <tr key={n.id}>
@@ -143,7 +155,7 @@ export function LogsPage() {
                   </td>
                   <td>
                     <span className={seloTom(ch.tom)}>
-                      {ch.icon} {n.channel}
+                      {ch.icon} {ch.rotulo}
                     </span>
                   </td>
                   <td className="text-slate-600 font-mono text-xs whitespace-nowrap">
