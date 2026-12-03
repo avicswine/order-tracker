@@ -5,7 +5,7 @@
  */
 import type { PrismaClient } from '@prisma/client'
 import { lerResultadoLote } from './portalGnre'
-import { prazoDoDifal, mlRecolheDifal, UFS_COM_COBRANCA, guiaDaNota, guiaDoPainelNaoPagavel } from './guias'
+import { prazoDoDifal, mlRecolheDifal, UFS_COM_COBRANCA, guiaDaNota, guiaDoPainelNaoPagavel, notaPodeVoltarAFila, JANELA_ML_DIAS } from './guias'
 import { dataBR, somarDias } from '../separacao/datas'
 
 /** guia aceita há mais que isso e não marcada como paga entra no alerta */
@@ -144,10 +144,7 @@ export async function marcarGuiasPagas(prisma: PrismaClient, ids: string[], data
  * pagamento do Sicredi (o banco pode ter pago): gerar outra guia aí seria pagamento em dobro.
  */
 export async function devolverNotaAFila(prisma: PrismaClient, id: string): Promise<void> {
-  const n = await prisma.difalNota.findUnique({
-    where: { id },
-    select: { nfNumero: true, guiaLoteId: true, guiaPagaEm: true, comprovanteMlEnviadoEm: true, arquivoPagamentoId: true },
-  })
+  const n = await prisma.difalNota.findUnique({ where: { id } })
   if (!n) throw new Error('nota não encontrada')
   if (!n.guiaLoteId) throw new Error(`a NF ${n.nfNumero} já está na fila`)
   if (n.guiaPagaEm) throw new Error(`a NF ${n.nfNumero} está marcada como paga; se não foi paga, desmarque antes`)
@@ -158,6 +155,9 @@ export async function devolverNotaAFila(prisma: PrismaClient, id: string): Promi
   const lote = await prisma.difalLoteGnre.findUnique({ where: { id: n.guiaLoteId }, select: { situacaoCodigo: true, resultadoXml: true } })
   if (!guiaDoPainelNaoPagavel(lote, guiaDaNota(n, lote?.resultadoXml), dataBR())) {
     throw new Error(`a guia da NF ${n.nfNumero} ainda pode ser paga (ou o lote não foi consultado): não dá para gerar outra`)
+  }
+  if (!notaPodeVoltarAFila(n, dataBR())) {
+    throw new Error(`a NF ${n.nfNumero} não pode entrar em lote novo (venda do ML com mais de ${JANELA_ML_DIAS} dias, nota antiga ou o ML recolhe): pague pelo site da GNRE e use "Pago por fora"`)
   }
   // o filtro repete as travas: se alguém marcou como paga no meio do caminho, não devolve
   const r = await prisma.difalNota.updateMany({

@@ -459,6 +459,16 @@ function vendaMlNaJanela(nota: DifalNota, hojeBr: string): boolean {
 }
 
 /**
+ * Fora do lote, a nota volta a aparecer na fila e pode entrar num lote novo? Mesmas regras da lista de Vendas e de
+ * gerarLoteDasNotas. Se não puder (venda do ML com mais de 30 dias, nota anterior à lista, ML recolhe), devolvê-la a
+ * faria sumir de todas as listas com o imposto sem pagar.
+ */
+export function notaPodeVoltarAFila(nota: DifalNota, hojeBr: string): boolean {
+  if (!(nota.difalCalculado > 0) || mlRecolheDifal(nota) || !(SITUACOES_ABERTAS as readonly string[]).includes(nota.situacao)) return false
+  return nota.responsavel === 'NOSSO' ? nota.emitidaEm >= INICIO_LISTA_NOTAS : vendaMlNaJanela(nota, hojeBr)
+}
+
+/**
  * Prazo legal para pagar sem multa e juros, pela regra da UF:
  *  - "saida": a guia acompanha a mercadoria: o prazo é o dia da nota.
  *  - "dia15": até o dia 15 do mês seguinte ao da emissão.
