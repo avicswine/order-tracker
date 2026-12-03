@@ -31,7 +31,7 @@ const buscaNfTentadaEm = new Map<string, number>()
  * Roda no começo de cada sincronização do Bling, antes de as notas novas serem ligadas.
  */
 export async function completarDocumentoDasPendencias(
-  documentoNaNf: (nf: string, senderCnpj: string) => Promise<string | null>,
+  documentoNaNf: (venda: { nfNumero: string | null; pedidosMl: string[] }, senderCnpj: string) => Promise<string | null>,
 ): Promise<number> {
   const semDocumento = await prisma.pendencia.findMany({
     where: {
@@ -62,9 +62,10 @@ export async function completarDocumentoDasPendencias(
           select: { id: true, recipientCnpj: true },
         })
       let documento = venda ? digitos(venda.recipientCnpj) : ''
-      if (!documento && nf && p.senderCnpj && Date.now() - (buscaNfTentadaEm.get(p.id) ?? 0) > REPETIR_BUSCA_NF_MS) {
+      if (!documento && (nf || pedidosMl.length) && p.senderCnpj && Date.now() - (buscaNfTentadaEm.get(p.id) ?? 0) > REPETIR_BUSCA_NF_MS) {
         buscaNfTentadaEm.set(p.id, Date.now())
-        documento = digitos(await documentoNaNf(nf, p.senderCnpj))
+        documento = digitos(await documentoNaNf({ nfNumero: p.nfNumber, pedidosMl }, p.senderCnpj))
+        if (!documento) console.log(`[Pendencias] ${p.id}: venda não achada no Bling (NF ${p.nfNumber ?? '—'}) — tenta de novo em 24h`)
       }
       if (!documento) continue
       await prisma.pendencia.update({
