@@ -27,11 +27,11 @@ const buscaNfTentadaEm = new Map<string, number>()
 /**
  * Pendência aberta sem o CPF/CNPJ do cliente (reclamação do ML, que a rotina de reclamações cria sem ele): completa com
  * o da venda no painel, achada pelo pedido do ML ou pela NF; venda fora do painel (Mercado Envios), pela NF no Bling
- * (`documentoNaNf`, uma consulta por pendência). Nenhuma chamada ao Mercado Livre.
+ * (`documentoNaNf`: o número com e sem zeros, até 2 consultas por pendência a cada 24h). Nenhuma chamada ao ML.
  * Roda no começo de cada sincronização do Bling, antes de as notas novas serem ligadas.
  */
 export async function completarDocumentoDasPendencias(
-  documentoNaNf: (venda: { nfNumero: string | null; pedidosMl: string[] }, senderCnpj: string) => Promise<string | null>,
+  documentoNaNf: (nf: string, senderCnpj: string) => Promise<string | null>,
 ): Promise<number> {
   const semDocumento = await prisma.pendencia.findMany({
     where: {
@@ -62,9 +62,11 @@ export async function completarDocumentoDasPendencias(
           select: { id: true, recipientCnpj: true },
         })
       let documento = venda ? digitos(venda.recipientCnpj) : ''
-      if (!documento && (nf || pedidosMl.length) && p.senderCnpj && Date.now() - (buscaNfTentadaEm.get(p.id) ?? 0) > REPETIR_BUSCA_NF_MS) {
+      // NF só com dígitos (texto como "AVIC-NF-009197" não é número de NF do Bling)
+      const nfDoBling = nf && /^\d+$/.test(p.nfNumber ?? '') ? nf : null
+      if (!documento && nfDoBling && p.senderCnpj && Date.now() - (buscaNfTentadaEm.get(p.id) ?? 0) > REPETIR_BUSCA_NF_MS) {
         buscaNfTentadaEm.set(p.id, Date.now())
-        documento = digitos(await documentoNaNf({ nfNumero: p.nfNumber, pedidosMl }, p.senderCnpj))
+        documento = digitos(await documentoNaNf(nfDoBling, p.senderCnpj))
         if (!documento) console.log(`[Pendencias] ${p.id}: venda não achada no Bling (NF ${p.nfNumber ?? '—'}) — tenta de novo em 24h`)
       }
       if (!documento) continue

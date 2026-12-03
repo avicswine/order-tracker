@@ -211,23 +211,22 @@ export async function consultarNumeroPedidoLoja(
 }
 
 /** CPF/CNPJ do cliente de uma NF de venda no Bling (só dígitos), pela empresa emitente; null se não achar */
-async function documentoDoClienteNaNf(
-  venda: { nfNumero: string | null; pedidosMl: string[] }, senderCnpj: string,
-): Promise<string | null> {
+async function documentoDoClienteNaNf(nfNumero: string, senderCnpj: string): Promise<string | null> {
   const companyKey = Object.keys(COMPANIES).find((k) => COMPANIES[k].cnpj.replace(/\D/g, '') === senderCnpj && tokens[k])
   if (!companyKey) return null
-  const alvo = venda.nfNumero ? String(parseInt(venda.nfNumero, 10)) : null
-  // do mais certeiro ao menos: pelo pedido do ML (número da loja na NF), depois pelo número da NF com e sem zeros
-  const consultas = [
-    ...venda.pedidosMl.map((id) => `/nfe?numeroLoja=${encodeURIComponent(id)}`),
-    ...(alvo ? [...new Set([alvo.padStart(6, '0'), alvo])].map((n) => `/nfe?numero=${n}`) : []),
-  ]
-  for (const consulta of consultas) {
-    const lista = (await blingGet(companyKey, consulta)) as BlingListResponse
-    // pelo número da loja vale a NF que vier; pelo número da NF, só a de número igual
-    const nf = (lista?.data ?? []).find((n) => consulta.includes('numeroLoja') || String(parseInt(String(n.numero), 10)) === alvo)
-    const documento = nf?.contato?.numeroDocumento?.replace(/\D/g, '')
-    if (documento) return documento
+  const alvo = String(parseInt(nfNumero, 10))
+  // o número da NF com e sem zeros à esquerda; só vale a NF de número igual (a listagem do Bling ignora filtro que
+  // não conhece e devolveria a NF de outro cliente — por isso não se busca por numeroLoja, ver buscarNfPorNumeroLoja)
+  for (const numero of new Set([alvo.padStart(6, '0'), alvo])) {
+    try {
+      const lista = (await blingGet(companyKey, `/nfe?numero=${numero}`)) as BlingListResponse
+      const nf = (lista?.data ?? []).find((n) => String(parseInt(String(n.numero), 10)) === alvo)
+      const documento = nf?.contato?.numeroDocumento?.replace(/\D/g, '')
+      if (documento) return documento
+    } catch (err) {
+      // uma forma do número com erro não impede a outra
+      console.error(`[Pendencias] Bling /nfe?numero=${numero}:`, String(err))
+    }
   }
   return null
 }
