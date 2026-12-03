@@ -292,6 +292,10 @@ export interface DifalGuiaPendente {
   /** situação da guia no portal: 0 aceita, 1/2 recusada, 3 erro de comunicação, 4 pendente; null = sem resultado */
   situacaoGuia: string | null
   guiaAceita: boolean
+  /** o portal recusou o lote inteiro: a nota não tem guia para pagar */
+  loteRecusado: boolean
+  /** guia aceita e não paga que venceu (AAAA-MM-DD); null se não venceu */
+  guiaVencidaEm: string | null
   situacao: string
   observacao: string | null
   /** estado em que já tivemos cobrança de DIFAL */
@@ -502,6 +506,9 @@ export const difalApi = {
     api.get<{ nome: string; conteudo: string }>(`/difal/arquivo-pagamento/${id}`).then((r) => r.data),
   tirarDoArquivo: (ids: string[]) =>
     api.post<{ tiradas: number }>('/difal/arquivo-pagamento/tirar', { ids }).then((r) => r.data),
+  devolverNotaAFila: (id: string) => api.post<{ ok: boolean }>(`/difal/notas/${id}/devolver-fila`).then((r) => r.data),
+  marcarPagaPorFora: (id: string, data: string, valor: number) =>
+    api.post<{ ok: boolean }>(`/difal/notas/${id}/paga-por-fora`, { data, valor }).then((r) => r.data),
   marcarPagas: (ids: string[], data: string | null) => api.post<{ ok: boolean; notas: number; recusadas: number }>('/difal/guias-emitidas/pagas', { ids, data }).then((r) => r.data),
   guiasPendentes: () => api.get<DifalGuiaPendente[]>('/difal/guias-pendentes').then((r) => r.data),
   // devolve o XML do lote GNRE como arquivo para baixar

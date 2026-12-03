@@ -12,10 +12,10 @@ import { negarAoFinanceiro } from '../middleware/auth'
 import { Prisma } from '@prisma/client'
 import { importarNotas, type ResultadoImportacao } from '../services/difal/importar'
 import { preencherLogisticaMl } from '../services/difal/logisticaMl'
-import { listarGuiasEmitidas, marcarGuiasPagas } from '../services/difal/guiasEmitidas'
+import { listarGuiasEmitidas, marcarGuiasPagas, devolverNotaAFila, marcarPagaPorFora } from '../services/difal/guiasEmitidas'
 import { gerarArquivoPagamento, tirarDoArquivo } from '../services/difal/arquivoPagamento'
 import { semearAliquotas } from '../services/difal/aliquotas'
-import { listarGuiasPendentes, gerarLoteDasNotas, classificarCamposExtras, marcarComprovanteMlEnviado, filtroVendasMl, INICIO_LISTA_NOTAS } from '../services/difal/guias'
+import { listarGuiasPendentes, gerarLoteDasNotas, classificarCamposExtras, marcarComprovanteMlEnviado, filtroVendasMl, INICIO_LISTA_NOTAS, GUIAS_INVALIDADAS, guiaSemComoPagar } from '../services/difal/guias'
 import { ErroMontagemGnre } from '../services/difal/gnre'
 import { empresaGnre, enviarLoteGnre, consultarLoteGnre, ErroLote } from '../services/difal/lotesGnre'
 import { rodarRotinaDifal, ultimaExecucaoRotina } from '../services/difal/rotinaDiaria'
@@ -256,6 +256,33 @@ router.post(
   },
 )
 
+// POST /difal/notas/:id/devolver-fila — uma nota cuja guia não pode ser paga (recusada, lote com erro, vencida) volta
+// para a fila, para gerar outra guia
+router.post('/notas/:id/devolver-fila', async (req: Request, res: Response) => {
+  try {
+    await devolverNotaAFila(prisma, String(req.params.id))
+    res.json({ ok: true })
+  } catch (e) {
+    res.status(409).json({ erro: (e as Error).message })
+  }
+})
+
+// POST /difal/notas/:id/paga-por-fora — guia paga fora do painel: data e valor pago de verdade (com multa e juros)
+router.post(
+  '/notas/:id/paga-por-fora',
+  [body('data').isISO8601(), body('valor').isFloat({ gt: 0 })],
+  async (req: Request, res: Response) => {
+    const erros = validationResult(req)
+    if (!erros.isEmpty()) return res.status(400).json({ errors: erros.array() })
+    try {
+      await marcarPagaPorFora(prisma, String(req.params.id), String(req.body.data).slice(0, 10), Number(req.body.valor))
+      res.json({ ok: true })
+    } catch (e) {
+      res.status(409).json({ erro: (e as Error).message })
+    }
+  },
+)
+
 // POST /difal/guias-emitidas/pagas — marca (data AAAA-MM-DD) ou desmarca (data null) guias como pagas
 router.post(
   '/guias-emitidas/pagas',
@@ -439,26 +466,22 @@ router.post('/lotes/:id/enviar', async (req: Request, res: Response) => {
   }
 })
 
-// Situações da guia que garantem que ela NÃO vale para pagamento (manual GNRE): 1 = invalidada pelo
-// Portal, 2 = invalidada pela UF. Erro de comunicação (3) e pendência (4) ficam de fora: a guia ainda pode valer.
-const GUIA_INVALIDADA = new Set(['1', '2'])
-
 // POST /difal/lotes/:id/devolver-recusadas — num lote com guias aceitas E recusadas, devolve à fila só as notas
-// cuja guia não pode ser paga: INVALIDADA (1 portal, 2 UF) ou ERRO DE COMUNICAÇÃO (3, código 703) sem linha
-// digitável. Pelo manual GNRE v2.17 (pág. 30) o código de barras só vem na guia processada; sem ele a guia não tem
-// como ser paga, então gerar outra não cria pagamento em dobro. Aceitas (0) e pendentes (4) ficam no lote.
+// cuja guia não pode ser paga (guiaSemComoPagar). Aceitas (0) e pendentes (4) ficam no lote. Nota marcada como paga
+// (paga por fora) ou com comprovante no ML nunca volta. Lote recusado inteiro: nota a nota, na tela Emitidas.
 router.post('/lotes/:id/devolver-recusadas', async (req: Request, res: Response) => {
   try {
     const lote = await prisma.difalLoteGnre.findUnique({ where: { id: String(req.params.id) }, select: { id: true, resultadoXml: true } })
     if (!lote) return res.status(404).json({ erro: 'lote não encontrado' })
     if (!lote.resultadoXml) return res.status(409).json({ erro: 'consulte o resultado do lote antes' })
     const recusadas = new Set(lerResultadoLote(lote.resultadoXml).guias
-      .filter((g) => GUIA_INVALIDADA.has(g.situacaoGuia) || (g.situacaoGuia === '3' && !g.linhaDigitavel && !g.codigoBarras && !g.qrcodePayload))
+      .filter(guiaSemComoPagar)
       .map((g) => g.identificadorGuia))
-    const notas = await prisma.difalNota.findMany({ where: { guiaLoteId: lote.id, comprovanteMlEnviadoEm: null }, select: { id: true, nfNumero: true } })
+    const naoPagas = { guiaLoteId: lote.id, comprovanteMlEnviadoEm: null, guiaPagaEm: null }
+    const notas = await prisma.difalNota.findMany({ where: naoPagas, select: { id: true, nfNumero: true } })
     // mesmo identificadorGuia da montagem do lote: dígitos da NF, até 10
     const ids = notas.filter((n) => recusadas.has(n.nfNumero.replace(/\D/g, '').slice(-10))).map((n) => n.id)
-    const r = await prisma.difalNota.updateMany({ where: { id: { in: ids }, guiaLoteId: lote.id, comprovanteMlEnviadoEm: null }, data: { guiaGeradaEm: null, guiaLoteId: null } })
+    const r = await prisma.difalNota.updateMany({ where: { id: { in: ids }, ...naoPagas }, data: { guiaGeradaEm: null, guiaLoteId: null } })
     res.json({ ok: true, notasDevolvidas: r.count })
   } catch (e) {
     res.status(500).json({ erro: (e as Error).message })
@@ -473,7 +496,7 @@ router.post('/lotes/:id/desfazer', async (req: Request, res: Response) => {
     if (!lote) return res.status(404).json({ erro: 'lote não encontrado' })
     if (lote.numeroRecibo) {
       const guias = lote.resultadoXml ? lerResultadoLote(lote.resultadoXml).guias : []
-      const todasInvalidadas = guias.length > 0 && guias.every((g) => GUIA_INVALIDADA.has(g.situacaoGuia))
+      const todasInvalidadas = guias.length > 0 && guias.every((g) => GUIAS_INVALIDADAS.has(g.situacaoGuia))
       if (!todasInvalidadas) {
         return res.status(409).json({ erro: `lote já enviado ao portal (recibo ${lote.numeroRecibo}) e nem todas as guias foram invalidadas; não dá para desfazer` })
       }
