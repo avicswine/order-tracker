@@ -623,9 +623,13 @@ async function notifyOutForDelivery(order: {
 </body>
 </html>`
 
+  // O alerta de volumes e embalagem vai no ML com o mesmo peso do WhatsApp (José, 03/12/2026):
+  // é a única chance do comprador conferir antes de assinar o canhoto. Cabe no limite do ML
+  // (323 dos 350 caracteres com um nome de tamanho normal).
   const mlMessage = `Olá, ${primeiroNome}! Seu pedido saiu para entrega e deve chegar em breve. 🚚 `
-    + `Garanta que haja alguém no endereço para receber. Na hora de receber, confira se o número de `
-    + `volumes bate com o da nota fiscal e se nenhuma embalagem está danificada.`
+    + `Garanta que haja alguém no endereço para receber. ⚠️ Atenção na hora de receber sua mercadoria: `
+    + `sempre confira se o número de volumes da nota fiscal confere com o total de volumes a receber. `
+    + `Certifique-se também de que nenhuma embalagem está danificada.`
 
   await dispatch(order.id, eventHash, `Saiu para entrega 🚚 — NF ${nf}`, wppMessage, emailHtml,
     { phone: order.customerPhone, email: order.customerEmail, senderCnpj: order.senderCnpj },
