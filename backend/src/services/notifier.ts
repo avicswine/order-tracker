@@ -298,6 +298,38 @@ function textoMl(texto: string): string {
   return t.length <= ML_LIMITE_TEXTO ? t : t.slice(0, ML_LIMITE_TEXTO - 1).trimEnd() + '…'
 }
 
+/** Mensagem para o chat do ML. `soEntregaNossa`: só vai em ME1 e "combinar entrega". */
+interface AvisoMl {
+  texto: string
+  soEntregaNossa?: boolean
+}
+
+/**
+ * A entrega é nossa (ME1 ou "combinar entrega")?
+ *
+ * FATURADO e ENTREGUE só saem nessas duas: nelas o ML não tem envio nenhum para acompanhar,
+ * então quem não avisar o comprador deixa ele sem notícia. No ME2 a etiqueta é do ML e quem
+ * informa é ele — repetir ali seria mensagem a mais. (José, 03/12/2026.)
+ *
+ * Quando o pedido já foi vinculado, a resposta sai do próprio banco, sem gastar chamada:
+ * `mlSemEnvio` é a combinada e `mlShipmentId` só é gravado para ME1 (mlEnvios.ts). Antes do
+ * vínculo — o caso do faturamento, que acontece minutos depois da venda — pergunta ao ML.
+ *
+ * `null` = não deu para saber; quem chama não envia nada.
+ */
+async function entregaNossa(venda: {
+  mlOrderId: string | null
+  mlCompany: string | null
+  mlShipmentId: string | null
+  mlSemEnvio: boolean
+}): Promise<boolean | null> {
+  if (venda.mlSemEnvio || venda.mlShipmentId) return true
+  if (!venda.mlOrderId || !venda.mlCompany) return null
+  const { logisticaDaVenda } = await import('./mlEnvios')
+  const logistica = await logisticaDaVenda(venda.mlCompany as MlCompany, venda.mlOrderId)
+  return logistica === null ? null : logistica !== 'outra'
+}
+
 /**
  * Venda do Mercado Livre: o anexo Marketplace dos Termos do ML (cl. 3.b) proíbe
  * comunicação com o comprador por qualquer meio que não seja o serviço de mensagens
@@ -313,18 +345,37 @@ function textoMl(texto: string): string {
 async function dispatchMl(
   orderId: string,
   eventHash: string,
-  mlMessage: string | undefined,
+  aviso: AvisoMl | undefined,
   eventText?: string
 ): Promise<boolean> {
   const venda = await prisma.order.findUnique({
     where: { id: orderId },
-    select: { orderNumber: true, mlOrderId: true, mlCompany: true },
+    select: {
+      orderNumber: true, mlOrderId: true, mlCompany: true,
+      mlShipmentId: true, mlSemEnvio: true,
+    },
   })
   if (!venda?.mlOrderId) return false
 
-  if (!mlMessage) {
+  if (!aviso) {
     console.log(`[Notifier] 🟡 ${venda.orderNumber}: venda do ML — aviso não enviado (o ML já informa)`)
     return true
+  }
+  const mlMessage = aviso.texto
+  if (aviso.soEntregaNossa) {
+    const nossa = await entregaNossa(venda)
+    if (nossa === null) {
+      // não dá para saber a logística agora: ficar calado é melhor do que escrever na
+      // venda errada. Fica como falha, então o reenvio pela tela de Logs tenta de novo.
+      await saveNotification(orderId, eventHash, 'ML_MENSAGEM', false, venda.mlOrderId, eventText,
+        'não consegui saber a logística da venda no ML')
+      console.log(`[Notifier] ⚠️ ${venda.orderNumber}: logística do ML desconhecida — nada enviado`)
+      return true
+    }
+    if (!nossa) {
+      console.log(`[Notifier] 🟡 ${venda.orderNumber}: venda do ML com entrega do próprio ML — quem avisa é ele`)
+      return true
+    }
   }
   if (!venda.mlCompany) {
     console.log(`[Notifier] ⚠️ ${venda.orderNumber}: venda do ML sem empresa definida — nada enviado`)
@@ -356,10 +407,10 @@ async function dispatch(
   emailHtml: string,
   contact: { phone: string | null; email: string | null; senderCnpj: string | null },
   eventText?: string,
-  mlMessage?: string
+  aviso?: AvisoMl
 ): Promise<void> {
   // Venda do ML nunca sai por WhatsApp/e-mail — ver dispatchMl
-  if (await dispatchMl(orderId, eventHash, mlMessage, eventText)) return
+  if (await dispatchMl(orderId, eventHash, aviso, eventText)) return
 
   const phone = contact.phone?.replace(/\D/g, '') ?? ''
   const wppCompany = contact.senderCnpj ? SENDER_TO_WPP[contact.senderCnpj.replace(/\D/g, '')] : undefined
@@ -420,9 +471,14 @@ export async function notifyFaturado(order: {
 </body>
 </html>`
 
+  // No chat do ML vai sem o link da nota: o ML modera links, e a nota o comprador baixa
+  // na própria venda. Só em ME1 e combinada — ver entregaNossa.
+  const mlMessage = `Olá, ${primeiroNome}! Seu pedido foi faturado e já está sendo preparado para o envio. 🧾 `
+    + `Assim que a transportadora despachar, aviso você por aqui com a previsão de entrega e o rastreio.`
+
   await dispatch(order.id, eventHash, `Pedido faturado — NF ${nf}`, wppMessage, emailHtml,
     { phone: order.customerPhone, email: order.customerEmail, senderCnpj: order.senderCnpj },
-    'FATURADO'
+    'FATURADO', { texto: mlMessage, soEntregaNossa: true }
   )
   console.log(`[Notifier] 🧾 FATURADO → ${order.orderNumber}`)
 }
@@ -498,15 +554,22 @@ export async function notifyOrderUpdate(order: {
   const wppMessage = buildWhatsAppMessage(order, !alreadySentToday, isFirstEver)
   const emailHtml = buildEmailHtml(order, isFirstEver)
 
-  // Venda do ML: só o despacho agrega (a entrega o próprio ML informa ao comprador)
   const primeiroNome = order.customerName.split(' ')[0]
   const previsao = order.estimatedDelivery ? formatDate(order.estimatedDelivery) : null
-  const mlMessage = delivered
-    ? undefined
-    : `Olá, ${primeiroNome}! Seu pedido foi despachado e já está a caminho. 📦`
-      + (order.transportadora ? ` Transportadora: ${order.transportadora}.` : '')
-      + (previsao ? ` Previsão de entrega: ${previsao}.` : '')
-      + rastreioMl(order.senderCnpj)
+  // O ENVIADO vale para qualquer venda do ML: o rastreio da nossa transportadora é algo que
+  // o ML não tem. O ENTREGUE só em ME1 e combinada, onde o ML não acompanha a entrega.
+  const mlMessage: AvisoMl = delivered
+    ? {
+        texto: `Olá, ${primeiroNome}! Sua encomenda foi entregue. ✅ `
+          + `Esperamos que esteja tudo certo com o seu pedido — qualquer dúvida, é só responder por aqui.`,
+        soEntregaNossa: true,
+      }
+    : {
+        texto: `Olá, ${primeiroNome}! Seu pedido foi despachado e já está a caminho. 📦`
+          + (order.transportadora ? ` Transportadora: ${order.transportadora}.` : '')
+          + (previsao ? ` Previsão de entrega: ${previsao}.` : '')
+          + rastreioMl(order.senderCnpj),
+      }
 
   await dispatch(order.id, eventHash, subject, wppMessage, emailHtml,
     { phone: order.customerPhone, email: order.customerEmail, senderCnpj: order.senderCnpj },
@@ -566,7 +629,7 @@ async function notifyOutForDelivery(order: {
 
   await dispatch(order.id, eventHash, `Saiu para entrega 🚚 — NF ${nf}`, wppMessage, emailHtml,
     { phone: order.customerPhone, email: order.customerEmail, senderCnpj: order.senderCnpj },
-    order.lastTracking ?? 'SAIU_PARA_ENTREGA', mlMessage
+    order.lastTracking ?? 'SAIU_PARA_ENTREGA', { texto: mlMessage }
   )
   console.log(`[Notifier] 📍 SAIU PARA ENTREGA → ${order.orderNumber}`)
 }
@@ -629,7 +692,7 @@ export async function notifyBatchEnviado(order: {
   await dispatch(
     order.id, eventHash, subject, wppMessage, emailHtml,
     { phone: order.customerPhone, email: order.customerEmail, senderCnpj: order.senderCnpj },
-    'BATCH_ENVIADO', mlMessage
+    'BATCH_ENVIADO', { texto: mlMessage }
   )
   console.log(`[Notifier] 🚚 BATCH_ENVIADO → ${order.orderNumber}${dataEnvio ? ` (enviado em ${dataEnvio})` : ''}`)
 }
