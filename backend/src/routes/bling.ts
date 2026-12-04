@@ -215,9 +215,20 @@ async function documentoDoClienteNaNf(nfNumero: string, senderCnpj: string): Pro
   const companyKey = Object.keys(COMPANIES).find((k) => COMPANIES[k].cnpj.replace(/\D/g, '') === senderCnpj && tokens[k])
   if (!companyKey) return null
   const alvo = String(parseInt(nfNumero, 10))
-  const lista = (await blingGet(companyKey, `/nfe?numero=${encodeURIComponent(alvo)}`)) as BlingListResponse
-  const nf = (lista?.data ?? []).find((n) => String(parseInt(String(n.numero), 10)) === alvo)
-  return nf?.contato?.numeroDocumento?.replace(/\D/g, '') || null
+  // o número da NF com e sem zeros à esquerda; só vale a NF de número igual (a listagem do Bling ignora filtro que
+  // não conhece e devolveria a NF de outro cliente — por isso não se busca por numeroLoja, ver buscarNfPorNumeroLoja)
+  for (const numero of new Set([alvo.padStart(6, '0'), alvo])) {
+    try {
+      const lista = (await blingGet(companyKey, `/nfe?numero=${numero}`)) as BlingListResponse
+      const nf = (lista?.data ?? []).find((n) => String(parseInt(String(n.numero), 10)) === alvo)
+      const documento = nf?.contato?.numeroDocumento?.replace(/\D/g, '')
+      if (documento) return documento
+    } catch (err) {
+      // uma forma do número com erro não impede a outra
+      console.error(`[Pendencias] Bling /nfe?numero=${numero}:`, String(err))
+    }
+  }
+  return null
 }
 
 export async function numeroPedidoLojaDaNf(companyKey: string, nfNumero: string): Promise<string | null> {
