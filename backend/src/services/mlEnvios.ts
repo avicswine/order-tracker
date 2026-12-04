@@ -88,6 +88,50 @@ async function lerShipment(auth: MlAuth, orderId: string): Promise<ShipmentInfo 
   }
 }
 
+/**
+ * Quem entrega a venda: nós ou o Mercado Livre.
+ *   'me1'       → Mercado Envios 1, a nossa transportadora leva
+ *   'combinada' → venda sem envio no ML ("combinar entrega")
+ *   'outra'     → ME2/full: a etiqueta é do ML e quem acompanha é ele
+ * `null` quer dizer NÃO SEI (token, rede, 429) — quem chama não deve agir no escuro.
+ *
+ * Diferente de `lerShipment`, aqui erro e "venda sem envio" não se confundem: tratar uma
+ * falha de rede como "sem envio" mandaria mensagem em venda do ME2.
+ */
+export type LogisticaMl = 'me1' | 'combinada' | 'outra'
+
+export async function logisticaDaVenda(company: MlCompany, orderId: string): Promise<LogisticaMl | null> {
+  const auth = await mlAuth(company)
+  if (!auth) return null
+
+  // 404 = esta venda não tem envio; qualquer outro erro é "não sei"
+  const envioDe = async (id: string): Promise<LogisticaMl | null | 'sem-envio'> => {
+    try {
+      const { data } = await axios.get(`${ML_API}/orders/${id}/shipments`, auth.H)
+      if (!data?.id) return 'sem-envio'
+      return String(data.mode ?? '') === 'me1' ? 'me1' : 'outra'
+    } catch (err) {
+      if (axios.isAxiosError(err) && err.response?.status === 404) return 'sem-envio'
+      return null
+    }
+  }
+
+  const direto = await envioDe(orderId)
+  if (direto !== 'sem-envio') return direto
+
+  // o número da nota pode ser o pack (carrinho): a logística está na 1ª venda do pacote
+  try {
+    const { data: pack } = await axios.get(`${ML_API}/packs/${orderId}`, auth.H)
+    const primeira = pack?.orders?.[0]?.id
+    if (primeira) {
+      const doPack = await envioDe(String(primeira))
+      if (doPack !== 'sem-envio') return doPack
+    }
+  } catch { /* não é pacote: segue como venda sem envio */ }
+
+  return 'combinada'
+}
+
 /** Estado atual do envio pelo shipment_id (para não repetir aviso que o ML já tem). */
 async function lerShipmentPorId(auth: MlAuth, shipmentId: string): Promise<ShipmentInfo | null> {
   try {
