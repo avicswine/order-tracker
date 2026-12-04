@@ -1,6 +1,6 @@
 # STATUS — Order Tracker
 
-Última atualização: 2026-11-29 (rastreio Frenet, aviso de ENVIADO, domínios rastreio.* por empresa, painel de Devoluções / Envios ao cliente, pendências ligadas às notas + botão no cmvsync — PRs #45 a #53 e cmvsync #6, em produção)
+Última atualização: 2026-12-03 (FATURADO e ENTREGUE no chat do ML em ME1/combinada, tela de Logs consertada — PRs #60 e #61, em produção)
 
 ## Regra de trabalho (definida por José em 2026-11-07)
 
@@ -9,6 +9,55 @@
 que é inferência, nunca apresentar como fato. O motivo: na sessão de 07/11 três
 afirmações minhas sobre políticas do ML caíram quando a fonte foi cobrada, gerando
 retrabalho e custo.
+
+## Sessão 03/12/2026 (PRs #60 e #61, em produção)
+
+### Os 4 avisos nas vendas ME1 e "combinar entrega" (PR #61)
+
+**O que mudou:** nessas duas logísticas o comprador passa a receber também **FATURADO** e **ENTREGUE** no chat
+do ML. Antes só saíam ENVIADO e SAIU PARA ENTREGA, porque faturamento e entrega eram tratados como "o ML já
+informa" — o que **só vale no ME2**, onde a etiqueta é dele. Em ME1 e combinada quem leva é a nossa
+transportadora e o ML não tem envio nenhum para acompanhar.
+
+**Medida que motivou:** NF 13200 (AVIC, ME1) — entre a compra em 03/11 e a saída para entrega em 23/11, o
+comprador recebeu **uma única mensagem nossa em 22 dias**.
+
+| Venda | Faturado | Enviado | Saiu p/ entrega | Entregue |
+|---|---|---|---|---|
+| ML — ME1 e combinada | **novo** | sim | sim | **novo** |
+| ML — ME2 | não | sim | sim | não |
+| Balcão e Loja Integrada | WhatsApp/e-mail | idem | idem | idem |
+| Shopee | nada (sem conversa para responder) | — | — | — |
+
+- Quem decide: `logisticaDaVenda()` (`services/mlEnvios.ts`) → `me1` | `combinada` | `outra`. Pedido já
+  vinculado responde **pelo banco, sem gastar chamada** (`mlSemEnvio` = combinada, `mlShipmentId` = ME1, gravado
+  só para `mode === 'me1'`). Antes do vínculo — o caso do faturamento — **1 chamada** ao ML.
+- **Erro nunca vira "venda sem envio"**: só 404 significa "sem envio"/"não é pacote"; o resto devolve `null` e
+  **nada é enviado** (um 429 tratado como combinada mandaria mensagem em venda do ME2).
+- Casos que não recebem aviso fecham como **`SEM_AVISO` com sucesso** (ME2 e Shopee). Sem isso voltavam em cada
+  rodada de reenvio e do botão "faturados em lote", gastando chamada do ML sem fim.
+- **ENTREGUE deduplicado por PEDIDO** (`hashEvent(id, 'ENTREGUE')`), não pelo texto da transportadora — dois
+  textos de entrega gerariam duas mensagens. O hash antigo continua sendo consultado, para não reavisar quem já
+  recebeu.
+- Sem link da nota no chat do ML (o ML modera links). As 4 mensagens cabem no limite de 350: a maior tem 323.
+- O alerta de **volumes e embalagem** passou a ir no ML com o mesmo peso do WhatsApp (decisão do José).
+
+**Dívida conhecida:** a regra "o número da nota pode ser o pack (carrinho)" está em dois lugares em
+`mlEnvios.ts` (`logisticaDaVenda` e `vincularVendasMe1`). Os dois já divergiram uma vez — foi o que gerou o bug
+do 429 acima. Unificar numa função só.
+
+### Tela de Logs ficava branca (PR #60)
+
+`CHANNEL_STYLE` em `frontend/src/pages/LogsPage.tsx` só conhecia `WHATSAPP` e `EMAIL`. Quando o notifier passou
+a gravar `ML_MENSAGEM` e `SEM_AVISO`, a primeira linha com um desses canais derrubava a página inteira
+(`TypeError: ... reading 'tom'`). Reproduzido e corrigido: os 6 canais têm nome e cor (incluindo
+`CARRIER_OCORRENCIA`/`CARRIER_ATRASO`, que vão ao responsável da transportadora, **não** ao cliente), e canal
+desconhecido aparece em cinza em vez de quebrar.
+
+**Mesmo risco adormecido, NÃO corrigido** (apontado na revisão, fora do escopo): `seloTom(MAPA[valor])` sem
+`??` em `PendenciasPage.tsx:421` e `:427`, `components/ui/Badge.tsx:70-71` e `WhatsAppPage.tsx:31`. Hoje não
+quebram porque os valores vêm de enum fechado do Prisma; quebram no dia em que alguém acrescentar um valor ao
+enum e esquecer o frontend.
 
 ## Sessão 25–29/11/2026 (PRs #45 a #53 + cmvsync #6, tudo em produção)
 
