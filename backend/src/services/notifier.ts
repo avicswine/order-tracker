@@ -362,6 +362,16 @@ async function dispatchMl(
     return true
   }
   const mlMessage = aviso.texto
+  // Sem empresa do ML não há conversa para responder — é o caso da venda de OUTRO
+  // marketplace (Shopee), que nasce travada de propósito (bling.ts). Não é falha e não
+  // adianta tentar de novo: fecha como SEM_AVISO, senão volta em toda rodada de reenvio.
+  // Vem antes da pergunta da logística para não gastar chamada do ML à toa.
+  if (!venda.mlCompany) {
+    console.log(`[Notifier] 🟡 ${venda.orderNumber}: venda de marketplace sem canal de mensagem — nada enviado`)
+    await saveNotification(orderId, eventHash, 'SEM_AVISO', true, venda.mlOrderId, eventText,
+      'venda de marketplace sem conversa para responder')
+    return true
+  }
   if (aviso.soEntregaNossa) {
     const nossa = await entregaNossa(venda)
     if (nossa === null) {
@@ -373,15 +383,14 @@ async function dispatchMl(
       return true
     }
     if (!nossa) {
+      // ME2: a etiqueta é do ML e quem avisa é ele. Fecha como SEM_AVISO — sem isso o
+      // pedido não grava nada, volta em cada rodada de reenvio e de "faturados em lote",
+      // e cada volta gasta chamada do ML (a conta já foi bloqueada uma vez).
+      await saveNotification(orderId, eventHash, 'SEM_AVISO', true, venda.mlOrderId, eventText,
+        'entrega do próprio Mercado Livre — quem avisa o comprador é ele')
       console.log(`[Notifier] 🟡 ${venda.orderNumber}: venda do ML com entrega do próprio ML — quem avisa é ele`)
       return true
     }
-  }
-  if (!venda.mlCompany) {
-    console.log(`[Notifier] ⚠️ ${venda.orderNumber}: venda do ML sem empresa definida — nada enviado`)
-    await saveNotification(orderId, eventHash, 'ML_MENSAGEM', false, venda.mlOrderId, eventText,
-      'mlCompany ausente no pedido')
-    return true
   }
 
   try {
@@ -504,8 +513,15 @@ export async function notifyOrderUpdate(order: {
 }): Promise<void> {
   if (!order.lastTracking) return
 
-  const eventHash = hashEvent(order.id, order.lastTracking)
+  // ENTREGUE: um hash por PEDIDO, não pelo texto da transportadora. Dois textos diferentes
+  // que valem como entrega — acontece na Frenet, onde o status não vem do texto — gerariam
+  // dois "sua encomenda foi entregue" na conversa do ML. FATURADO e SAIU PARA ENTREGA já
+  // usavam hash fixo. O hash antigo, pelo texto, continua sendo consultado para não
+  // reavisar quem recebeu o ENTREGUE antes desta mudança. (Revisão do PR #61.)
+  const delivered = isDeliveryEvent(order.lastTracking)
+  const eventHash = delivered ? hashEvent(order.id, 'ENTREGUE') : hashEvent(order.id, order.lastTracking)
   if (await alreadyNotified(order.id, eventHash)) return
+  if (delivered && (await alreadyNotified(order.id, hashEvent(order.id, order.lastTracking)))) return
 
   const alreadySentToday = await sentToday(order.id)
   // O FATURADO não conta como aviso de rastreio: sem isso, toda nota que recebia FATURADO perdia o ENVIADO
@@ -531,7 +547,6 @@ export async function notifyOrderUpdate(order: {
   }
 
   // Só notifica ENVIADO (primeiro evento) e ENTREGUE — intermediários são ignorados
-  const delivered = isDeliveryEvent(order.lastTracking)
   // ENVIADO de pedido antigo (em trânsito há dias, FATURADO antes da correção de 29/11/2026): registra sem avisar,
   // e o pedido segue a regra normal (só saiu para entrega e entregue)
   if (isFirstEver && !delivered && !order.envioRecente) {
