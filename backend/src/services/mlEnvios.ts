@@ -120,14 +120,19 @@ export async function logisticaDaVenda(company: MlCompany, orderId: string): Pro
   if (direto !== 'sem-envio') return direto
 
   // o número da nota pode ser o pack (carrinho): a logística está na 1ª venda do pacote
+  let pack
   try {
-    const { data: pack } = await axios.get(`${ML_API}/packs/${orderId}`, auth.H)
-    const primeira = pack?.orders?.[0]?.id
-    if (primeira) {
-      const doPack = await envioDe(String(primeira))
-      if (doPack !== 'sem-envio') return doPack
-    }
-  } catch { /* não é pacote: segue como venda sem envio */ }
+    pack = (await axios.get(`${ML_API}/packs/${orderId}`, auth.H)).data
+  } catch (err) {
+    // 404 = não é pacote, então é mesmo venda sem envio. Qualquer outro erro é "não sei":
+    // tratar um 429 como "sem envio" mandaria mensagem numa venda do ME2.
+    if (!axios.isAxiosError(err) || err.response?.status !== 404) return null
+  }
+  const primeira = pack?.orders?.[0]?.id
+  if (primeira) {
+    const doPack = await envioDe(String(primeira))
+    if (doPack !== 'sem-envio') return doPack
+  }
 
   return 'combinada'
 }
