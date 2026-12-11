@@ -94,6 +94,16 @@ function dataFrenet(s: string | undefined): Date | null {
   return d
 }
 
+/**
+ * Data de envio = o evento mais antigo que já é o pacote andando. "Etiqueta emitida - Aguardando postagem pelo
+ * remetente" (Correios, NF 6708 da AGRO) é anterior à postagem e não conta: senão o "Envio" do painel e o aviso
+ * "a caminho" ao ML sairiam com a data da etiqueta. Os eventos vêm do mais recente para o mais antigo.
+ */
+function dataDePostagem(eventos: TrackingEvent[]): Date | null {
+  const andando = eventos.filter((e) => !/aguardando postagem/i.test(e.description))
+  return andando.length ? (andando[andando.length - 1].date ?? null) : null
+}
+
 /** Rastreio de um envio. Status null quando a Frenet ainda não tem evento (envio pago e não postado). */
 export async function rastrearFrenet(empresa: EmpresaFrenet, servico: string, codigo: string): Promise<TrackingResult> {
   const token = tokenDaConta(empresa)
@@ -125,7 +135,7 @@ export async function rastrearFrenet(empresa: EmpresaFrenet, servico: string, co
   return {
     status: entregue ? OrderStatus.DELIVERED : OrderStatus.IN_TRANSIT,
     lastEvent: eventos[0].description,
-    shippedAt: eventos[eventos.length - 1].date,
+    shippedAt: dataDePostagem(eventos),
     hasOccurrence: !entregue && TIPOS_OCORRENCIA.includes(tipos[0]),
     events: eventos,
   }
