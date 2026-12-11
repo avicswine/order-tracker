@@ -75,11 +75,23 @@ const TIPOS_OCORRENCIA = ['3', '4']
 /** 5 = em rota de entrega */
 const TIPO_SAIU_PARA_ENTREGA = '5'
 
-/** "2026-11-23 10:14:12" vem no horário de Brasília */
+/**
+ * Data da Frenet, no horário de Brasília. Vem em dois formatos:
+ * - lista de envios: "2026-11-23 10:14:12";
+ * - eventos de rastreio: "10/02/2017 16:48" (dd/MM/yyyy HH:mm, documentação do webhook de tracking:
+ *   docs.frenet.com.br/docs/webhook-atualização-de-tracking). Sem este formato, os eventos dos Correios
+ *   chegavam sem data e o pedido ficava sem "Envio" (NF 6708 da AGRO, 11/12/2026).
+ */
 function dataFrenet(s: string | undefined): Date | null {
   if (!s || s.startsWith('0001')) return null
-  const d = new Date(`${s.replace(' ', 'T')}-03:00`)
-  return isNaN(d.getTime()) ? null : d
+  const br = s.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?$/)
+  const iso = br ? `${br[3]}-${br[2]}-${br[1]}T${br[4] ?? '00'}:${br[5] ?? '00'}:${br[6] ?? '00'}` : s.trim().replace(' ', 'T')
+  const d = new Date(`${iso}-03:00`)
+  if (isNaN(d.getTime())) {
+    console.warn(`[Frenet] data em formato desconhecido: "${s}"`)
+    return null
+  }
+  return d
 }
 
 /** Rastreio de um envio. Status null quando a Frenet ainda não tem evento (envio pago e não postado). */
