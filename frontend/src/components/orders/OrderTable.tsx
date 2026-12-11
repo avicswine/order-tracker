@@ -135,7 +135,22 @@ export function OrderTable({ orders, isLoading, onViewDetails, meta, onPageChang
                 onClick={() => onViewDetails(order)}
                 title="Ver detalhes"
               >
-                <td className="font-mono font-medium text-slate-900">{order.nfNumber ?? '—'}</td>
+                <td className="font-mono font-medium text-slate-900">
+                  {/* o número da NF abre o DANFE do Bling numa aba nova: o link é público (tem chave de acesso),
+                      então abre em qualquer navegador, sem login na empresa certa (José, 11/12/2026) */}
+                  {order.nfNumber && order.linkDanfe?.startsWith('https://') ? (
+                    <a
+                      href={order.linkDanfe}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      title="Abrir o DANFE desta nota no Bling"
+                      className="text-blue-700 hover:underline"
+                    >
+                      {order.nfNumber}
+                    </a>
+                  ) : (order.nfNumber ?? '—')}
+                </td>
                 <td>
                   {order.senderCnpj ? (() => {
                     const company = SENDER_COMPANIES.find((c) => c.cnpj === order.senderCnpj)
