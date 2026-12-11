@@ -75,11 +75,33 @@ const TIPOS_OCORRENCIA = ['3', '4']
 /** 5 = em rota de entrega */
 const TIPO_SAIU_PARA_ENTREGA = '5'
 
-/** "2026-11-23 10:14:12" vem no horário de Brasília */
+/**
+ * Data da Frenet, no horário de Brasília. Vem em dois formatos:
+ * - lista de envios: "2026-11-23 10:14:12";
+ * - eventos de rastreio: "10/02/2017 16:48" (dd/MM/yyyy HH:mm, documentação do webhook de tracking:
+ *   docs.frenet.com.br/docs/webhook-atualização-de-tracking). Sem este formato, os eventos dos Correios
+ *   chegavam sem data e o pedido ficava sem "Envio" (NF 6708 da AGRO, 11/12/2026).
+ */
 function dataFrenet(s: string | undefined): Date | null {
   if (!s || s.startsWith('0001')) return null
-  const d = new Date(`${s.replace(' ', 'T')}-03:00`)
-  return isNaN(d.getTime()) ? null : d
+  const br = s.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?$/)
+  const iso = br ? `${br[3]}-${br[2]}-${br[1]}T${br[4] ?? '00'}:${br[5] ?? '00'}:${br[6] ?? '00'}` : s.trim().replace(' ', 'T')
+  const d = new Date(`${iso}-03:00`)
+  if (isNaN(d.getTime())) {
+    console.warn(`[Frenet] data em formato desconhecido: "${s}"`)
+    return null
+  }
+  return d
+}
+
+/**
+ * Data de envio = o evento mais antigo que já é o pacote andando. "Etiqueta emitida - Aguardando postagem pelo
+ * remetente" (Correios, NF 6708 da AGRO) é anterior à postagem e não conta: senão o "Envio" do painel e o aviso
+ * "a caminho" ao ML sairiam com a data da etiqueta. Os eventos vêm do mais recente para o mais antigo.
+ */
+function dataDePostagem(eventos: TrackingEvent[]): Date | null {
+  const andando = eventos.filter((e) => !/aguardando postagem/i.test(e.description))
+  return andando.length ? (andando[andando.length - 1].date ?? null) : null
 }
 
 /** Rastreio de um envio. Status null quando a Frenet ainda não tem evento (envio pago e não postado). */
@@ -113,7 +135,7 @@ export async function rastrearFrenet(empresa: EmpresaFrenet, servico: string, co
   return {
     status: entregue ? OrderStatus.DELIVERED : OrderStatus.IN_TRANSIT,
     lastEvent: eventos[0].description,
-    shippedAt: eventos[eventos.length - 1].date,
+    shippedAt: dataDePostagem(eventos),
     hasOccurrence: !entregue && TIPOS_OCORRENCIA.includes(tipos[0]),
     events: eventos,
   }

@@ -132,6 +132,8 @@ export interface Order {
   deliveredAt: string | null
   notes: string | null
   nfNumber: string | null
+  /** link público do DANFE no Bling (abre sem login, em qualquer navegador) */
+  linkDanfe?: string | null
   senderCnpj: string | null
   recipientCnpj: string | null
   lastTracking: string | null

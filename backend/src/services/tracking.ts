@@ -220,8 +220,21 @@ export async function trackSSW(
           }
         }
       }
-    } catch {
-      // falha silenciosa — já temos o evento do HTML
+    } catch (err) {
+      // sem a planilha ainda há o evento do HTML (e a previsão escrita nele, abaixo) — mas o erro aparece no log
+      console.warn(`[SSW] NF ${nfNumber}: falha ao ler a planilha de previsão:`, (err as Error).message)
+    }
+  }
+
+  // A planilha nem sempre traz a previsão (NF 6735 da AGRO pela Azurelog, 11/12/2026), mas o evento do CT-e a
+  // escreve no texto: "CT-e autorizado com 4 volumes e 29 Kg. ... Previsao de entrega: 17/12/26.". Vale a do
+  // evento mais recente que a citar. "Previsao de chegada na unidade X" é de uma etapa, não da entrega: fica de fora.
+  if (!estimatedDelivery) {
+    for (const ev of allEvents) {
+      const m = ev.description
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .match(/previsao de entrega:?\s*(\d{2}\/\d{2}\/\d{2,4})/i)
+      if (m) { estimatedDelivery = parseBrDate(m[1]); break }
     }
   }
 
